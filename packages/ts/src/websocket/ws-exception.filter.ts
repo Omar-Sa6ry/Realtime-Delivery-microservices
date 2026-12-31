@@ -33,16 +33,11 @@ export class WsExceptionFilter extends BaseWsExceptionFilter {
       case WsErrorCode.UNAUTHENTICATED:
         client.close?.(WsCloseCode.UNAUTHORIZED, exception.code);
         break;
-      case WsErrorCode.FORBIDDEN:
-        client.close?.(WsCloseCode.FORBIDDEN, exception.code);
-        break;
-      case WsErrorCode.RATE_LIMITED:
-        client.close?.(WsCloseCode.RATE_LIMITED, exception.code);
-        break;
       case WsErrorCode.TOO_LARGE:
         client.close?.(WsCloseCode.PAYLOAD_TOO_LARGE, exception.code);
         break;
       default:
+        // Keep authenticated sockets open on non-handshake FORBIDDEN/RATE_LIMITED command errors
         break;
     }
   }

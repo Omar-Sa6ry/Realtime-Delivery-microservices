@@ -13,6 +13,9 @@ export class GraphQLResponseInterceptor implements NestInterceptor {
         if (!isGraphQL) return data;
 
         if (data && data.statusCode !== undefined && data.success !== undefined) {
+          if (data.timeStamp === undefined || data.timeStamp === null) {
+            return { ...data, timeStamp: new Date().toISOString() };
+          }
           return data;
         }
 

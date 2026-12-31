@@ -9,7 +9,7 @@ import {
   ObservableInput,
   of,
 } from "rxjs";
-import { filter, first, mergeMap, share, takeUntil } from "rxjs/operators";
+import { catchError, filter, first, mergeMap, share, takeUntil } from "rxjs/operators";
 import { WsErrorCode, WsException } from "./ws-errors";
 
 
@@ -41,6 +41,14 @@ export class RealtimeWsAdapter extends WsAdapter {
       mergeMap((buffer: any) =>
         this.routeMessage(buffer, handlersMap, transform, client).pipe(
           filter((result) => !isNil(result)),
+          catchError((err: unknown) => {
+            const error = this.normalizeError(err);
+            return of(
+              error
+                ? this.errorEnvelope(error.code, error.message, undefined, error.retryable)
+                : this.errorEnvelope(WsErrorCode.INTERNAL_ERROR, "Internal server error", undefined, true),
+            );
+          }),
         ),
       ),
       takeUntil(close$),
@@ -49,7 +57,11 @@ export class RealtimeWsAdapter extends WsAdapter {
     source$.subscribe({
       next: (response: any) => {
         if (client.readyState === client.OPEN) {
-          client.send(JSON.stringify(response));
+          try {
+            client.send(JSON.stringify(response));
+          } catch (sendErr: any) {
+            this.logger.warn(`Failed to send error envelope: ${sendErr?.message ?? sendErr}`);
+          }
         }
       },
       error: (err: unknown) => this.dispatchError(client, err),
@@ -107,6 +119,14 @@ export class RealtimeWsAdapter extends WsAdapter {
         mergeMap((value) =>
           value instanceof Observable ? value : of(value),
         ),
+        catchError((err: unknown) => {
+          const error = this.normalizeError(err);
+          return of(
+            error
+              ? this.errorEnvelope(error.code, error.message, message.requestId, error.retryable)
+              : this.errorEnvelope(WsErrorCode.INTERNAL_ERROR, "Internal server error", message.requestId, true),
+          );
+        }),
       );
     } catch (err) {
       const error = this.normalizeError(err);

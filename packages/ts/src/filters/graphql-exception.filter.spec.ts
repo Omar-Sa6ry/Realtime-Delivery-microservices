@@ -25,7 +25,7 @@ describe('GraphQLExceptionFilter', () => {
     expect(result.extensions).toMatchObject({
       success: false,
       statusCode: 401,
-      code: 'INTERNAL_SERVER_ERROR',
+      code: 'UNAUTHENTICATED',
       error: 'Unauthorized',
     });
     expect(typeof result.extensions.timeStamp).toBe('string');
@@ -58,7 +58,7 @@ describe('GraphQLExceptionFilter', () => {
 
     expect(result.extensions).toMatchObject({
       statusCode: 404,
-      code: 'INTERNAL_SERVER_ERROR',
+      code: 'NOT_FOUND',
     });
     expect(result.message).toBe('not found');
     expect(loggerSpy).toHaveBeenCalledWith('GraphQL Exception: not found', exception.stack);

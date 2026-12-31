@@ -251,6 +251,26 @@ describe('BaseRabbitMQConsumer', () => {
       expect(zero.isConnected()).toBe(true);
     });
 
+    it('passes x-stream-offset when consuming a stream queue', async () => {
+      class StreamConsumer extends TestConsumer {
+        protected override readonly queue = RabbitMQQueues.REALTIME_BROADCAST;
+        protected override readonly exchange = RabbitMQExchanges.REALTIME;
+        protected override readonly routingKeys = [''];
+      }
+      const streamConsumer = new StreamConsumer(rabbitmq as unknown as RabbitMQService);
+
+      await streamConsumer.onModuleInit();
+
+      expect(channel.consume).toHaveBeenCalledWith(
+        RabbitMQQueues.REALTIME_BROADCAST,
+        expect.any(Function),
+        {
+          noAck: false,
+          arguments: { 'x-stream-offset': 'last' },
+        },
+      );
+    });
+
     it('falls back to a topic exchange for unknown exchanges', async () => {
       const custom = new UnknownExchangeConsumer(rabbitmq as unknown as RabbitMQService);
 

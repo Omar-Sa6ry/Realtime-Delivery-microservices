@@ -32,7 +32,33 @@ export class WsJwtStrategy {
 
     const url = request.url || '';
     const match = url.match(/[?&]token=([^&]+)/);
-    return match ? decodeURIComponent(match[1]) : null;
+    if (match) {
+      try {
+        return decodeURIComponent(match[1]);
+      } catch {
+        return null;
+      }
+    }
+
+    const cookieHeader = request.headers?.cookie;
+    if (cookieHeader) {
+      for (const part of cookieHeader.split(';')) {
+        const idx = part.indexOf('=');
+        if (idx <= 0) continue;
+        const key = part.slice(0, idx).trim();
+        if (key === 'access_token') {
+          const rawVal = part.slice(idx + 1).trim();
+          if (!rawVal) continue;
+          try {
+            return decodeURIComponent(rawVal);
+          } catch {
+            return rawVal;
+          }
+        }
+      }
+    }
+
+    return null;
   }
 
   private normalize(payload: IJwtPayload): IJwtPayload {

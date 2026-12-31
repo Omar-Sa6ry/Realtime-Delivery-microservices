@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
@@ -61,6 +61,7 @@ describe('RoleGuard', () => {
   };
 
   beforeEach(async () => {
+    process.env.JWT_SECRET = 'test-jwt-secret';
     i18n = { t: jest.fn((key: string) => key) };
     jwtService = { verifyAsync: jest.fn() };
     reflector = { getAllAndOverride: jest.fn() };
@@ -75,6 +76,7 @@ describe('RoleGuard', () => {
   });
 
   afterEach(async () => {
+    delete process.env.JWT_SECRET;
     await module?.close();
   });
 
@@ -177,7 +179,7 @@ describe('RoleGuard', () => {
     jwtService.verifyAsync.mockResolvedValue({ sub: 'user-3' });
     userService.findById.mockRejectedValue(new Error('user service down'));
 
-    await expect(canActivate()).rejects.toThrow(UnauthorizedException);
+    await expect(canActivate()).rejects.toThrow(ForbiddenException);
     await expect(canActivate()).rejects.toThrow('user.INSUFFICIENT_PERMISSIONS');
     expect(i18n.t).toHaveBeenCalledWith('user.INSUFFICIENT_PERMISSIONS');
   });

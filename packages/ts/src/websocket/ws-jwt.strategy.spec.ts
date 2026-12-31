@@ -135,6 +135,37 @@ describe('WsJwtStrategy', () => {
       expect(error.message).toBe('Missing token');
       expect(jwtService.verifyAsync).not.toHaveBeenCalled();
     });
+
+    it('reads the token from the access_token cookie when header and query are absent', async () => {
+      jwtService.verifyAsync.mockResolvedValue({ userId: 'u-cookie', role: 'USER' });
+
+      const payload = await strategy.authenticate(
+        makeRequest({ headers: { cookie: 'theme=dark; access_token=cookie-jwt-123' } }),
+      );
+
+      expect(jwtService.verifyAsync).toHaveBeenCalledWith('cookie-jwt-123');
+      expect(payload.userId).toBe('u-cookie');
+    });
+
+    it('url-decodes the access_token cookie value', async () => {
+      jwtService.verifyAsync.mockResolvedValue({ userId: 'u-cookie-dec' });
+
+      await strategy.authenticate(
+        makeRequest({ headers: { cookie: 'access_token=a%2Fb%20c' } }),
+      );
+
+      expect(jwtService.verifyAsync).toHaveBeenCalledWith('a/b c');
+    });
+
+    it('ignores an empty access_token cookie value', async () => {
+      const error = await strategy
+        .authenticate(makeRequest({ headers: { cookie: 'access_token=' } }))
+        .catch((err) => err);
+
+      expect(error).toBeInstanceOf(WsException);
+      expect(error.message).toBe('Missing token');
+      expect(jwtService.verifyAsync).not.toHaveBeenCalled();
+    });
   });
 
   describe('verification', () => {
@@ -236,12 +267,15 @@ describe('WsJwtStrategy', () => {
       );
     });
 
-    it('propagates a token decoding error unwrapped', async () => {
-      await expect(
-        strategy.authenticate(makeRequest({ url: '/ws?token=%E0%A4%A' })),
-      ).rejects.toThrow(URIError);
+    it('rejects a malformed percent-encoded query token as unauthenticated', async () => {
+      const error = await strategy
+        .authenticate(makeRequest({ url: '/ws?token=%E0%A4%A' }))
+        .catch((err) => err);
+
+      expect(error).toBeInstanceOf(WsException);
+      expect(error.code).toBe(WsErrorCode.UNAUTHENTICATED);
+      expect(error.message).toBe('Missing token');
       expect(jwtService.verifyAsync).not.toHaveBeenCalled();
-      expect(warnSpy).not.toHaveBeenCalled();
     });
   });
 });

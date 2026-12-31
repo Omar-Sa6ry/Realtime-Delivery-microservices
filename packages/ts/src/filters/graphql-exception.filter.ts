@@ -47,13 +47,26 @@ export class GraphQLExceptionFilter implements GqlExceptionFilter {
       extensions: exception.extensions,
     });
 
+    const defaultCode =
+      statusCode === 400
+        ? 'BAD_REQUEST'
+        : statusCode === 401
+          ? 'UNAUTHENTICATED'
+          : statusCode === 403
+            ? 'FORBIDDEN'
+            : statusCode === 404
+              ? 'NOT_FOUND'
+              : statusCode === 429
+                ? 'TOO_MANY_REQUESTS'
+                : 'INTERNAL_SERVER_ERROR';
+
     return new GraphQLError(formattedError.message, {
       extensions: {
         ...exception.extensions,
         success: false,
         statusCode: formattedError.statusCode,
         timeStamp: formattedError.timeStamp,
-        code: exception.extensions?.code || (statusCode === 400 ? 'BAD_REQUEST' : 'INTERNAL_SERVER_ERROR'),
+        code: exception.extensions?.code || defaultCode,
         error: formattedError.error,
       },
     });

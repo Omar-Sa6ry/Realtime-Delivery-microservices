@@ -54,7 +54,22 @@ describe('GraphQLResponseInterceptor', () => {
     expect(result.data).toEqual({ message: 'Delivered', id: '2' });
   });
 
-  it('returns already formatted envelope untouched', async () => {
+  it('returns already formatted envelope untouched when timeStamp is present', async () => {
+    const envelope = {
+      success: true,
+      statusCode: 201,
+      message: 'Created',
+      timeStamp: '2026-01-01T00:00:00.000Z',
+      data: { id: '3' },
+    };
+    const next = handlerOf(of(envelope));
+
+    const result = await firstValueFrom(interceptor.intercept(contextOfType('graphql'), next));
+
+    expect(result).toBe(envelope);
+  });
+
+  it('injects timeStamp when an already formatted envelope omits it', async () => {
     const envelope = {
       success: true,
       statusCode: 201,
@@ -65,7 +80,8 @@ describe('GraphQLResponseInterceptor', () => {
 
     const result = await firstValueFrom(interceptor.intercept(contextOfType('graphql'), next));
 
-    expect(result).toBe(envelope);
+    expect(result).toMatchObject(envelope);
+    expect(typeof result.timeStamp).toBe('string');
   });
 
   it('wraps array payloads keeping items in both data and items', async () => {

@@ -35,7 +35,13 @@ export function RedisRateLimiter(config: RateLimiterConfig): Type<CanActivate> {
     constructor(
       @Inject('SHARED_REDIS_SERVICE') private readonly redisService: any,
     ) {
-      const redisClient = (this.redisService as any).redisClient || this.redisService['redisClient'];
+      const redisClient =
+        this.redisService?.redisClient ??
+        (typeof this.redisService?.getClient === 'function'
+          ? this.redisService.getClient()
+          : undefined) ??
+        this.redisService?.client ??
+        this.redisService?.redis;
       const store = new RedisStore(redisClient);
       this.algorithm = createAlgorithm(config, store);
     }

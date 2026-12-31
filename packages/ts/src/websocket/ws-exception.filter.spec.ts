@@ -115,8 +115,6 @@ describe('WsExceptionFilter', () => {
   describe('close code mapping', () => {
     const cases: Array<[WsErrorCode, WsCloseCode]> = [
       [WsErrorCode.UNAUTHENTICATED, WsCloseCode.UNAUTHORIZED],
-      [WsErrorCode.FORBIDDEN, WsCloseCode.FORBIDDEN],
-      [WsErrorCode.RATE_LIMITED, WsCloseCode.RATE_LIMITED],
       [WsErrorCode.TOO_LARGE, WsCloseCode.PAYLOAD_TOO_LARGE],
     ];
 
@@ -128,6 +126,18 @@ describe('WsExceptionFilter', () => {
       expect(client.close).toHaveBeenCalledWith(closeCode, code);
       expect(client.send).toHaveBeenCalledTimes(1);
     });
+
+    it.each([WsErrorCode.FORBIDDEN, WsErrorCode.RATE_LIMITED])(
+      'keeps socket open on non-handshake %s',
+      (code) => {
+        const client: FakeClient = { send: jest.fn(), close: jest.fn() };
+
+        filter.catch(new WsException(code), makeHost(client));
+
+        expect(client.close).not.toHaveBeenCalled();
+        expect(client.send).toHaveBeenCalledTimes(1);
+      },
+    );
 
     it('keeps the connection open for non-closing codes', () => {
       const client: FakeClient = { send: jest.fn(), close: jest.fn() };

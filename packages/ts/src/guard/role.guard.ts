@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
   Inject,
@@ -44,33 +45,33 @@ export class RoleGuard implements CanActivate {
     const requiredPermissions = this.getRequiredPermissions(context);
 
     const payload = (await this.verifyToken(token)) as IJwtPayload;
-    const userId = payload.sub || payload.id;
+    const userId = payload.userId || payload.sub || payload.id;
 
     if (!userId) {
       throw new UnauthorizedException(await this.i18n.t('user.INVALID_TOKEN'));
     }
 
-    let userRole = payload.role as Role;
+    let userRole = this.normalizeRole(payload.role);
     
     if (!userRole && this.userService) {
       try {
         const userResponse = await this.userService.findById(userId);
         const user = (userResponse as any).data || userResponse;
-        userRole = user.role as Role;
+        userRole = this.normalizeRole(user?.role);
       } catch (err) {
         // ignore
       }
     }
 
     const hasRole = this.validateRole(userRole, requiredRoles);
-    const userPermissions = rolePermissionsMap[userRole] ?? [];
+    const userPermissions = userRole ? rolePermissionsMap[userRole] ?? [] : [];
     const hasPermissions = this.validatePermissions(
       userPermissions,
       requiredPermissions,
     );
 
     if (!hasRole || !hasPermissions)
-      throw new UnauthorizedException(
+      throw new ForbiddenException(
         await this.i18n.t('user.INSUFFICIENT_PERMISSIONS'),
       );
 
@@ -87,14 +88,42 @@ export class RoleGuard implements CanActivate {
 
   private extractTokenFromHeader(request: Request): string | null {
     const [type, token] = request.headers['authorization']?.split(' ') ?? [];
-    return type === 'Bearer' ? token : null;
+    if (type === 'Bearer' && token) return token;
+
+    const cookieHeader = request.headers['cookie'];
+    if (typeof cookieHeader === 'string' && cookieHeader) {
+      for (const part of cookieHeader.split(';')) {
+        const idx = part.indexOf('=');
+        if (idx <= 0) continue;
+        const key = part.slice(0, idx).trim();
+        if (key !== 'access_token') continue;
+        const rawVal = part.slice(idx + 1).trim();
+        if (!rawVal) continue;
+        try {
+          return decodeURIComponent(rawVal);
+        } catch {
+          return rawVal;
+        }
+      }
+    }
+    return null;
+  }
+
+  private normalizeRole(role?: unknown): Role | undefined {
+    if (typeof role !== 'string' || !role.trim()) return undefined;
+    const normalized = role.trim().toLowerCase();
+    return Object.values(Role).includes(normalized as Role)
+      ? (normalized as Role)
+      : undefined;
   }
 
   private async verifyToken(token: string): Promise<IJwtPayload> {
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      throw new UnauthorizedException(await this.i18n.t('user.INVALID_TOKEN'));
+    }
     try {
-      return await this.jwtService.verifyAsync(token, {
-        secret: process.env.JWT_SECRET,
-      });
+      return await this.jwtService.verifyAsync(token, { secret });
     } catch {
       throw new UnauthorizedException(await this.i18n.t('user.INVALID_TOKEN'));
     }
@@ -118,8 +147,10 @@ export class RoleGuard implements CanActivate {
     );
   }
 
-  private validateRole(userRole: Role, requiredRoles: Role[]): boolean {
-    return requiredRoles.length === 0 || requiredRoles.includes(userRole);
+  private validateRole(userRole: Role | undefined, requiredRoles: Role[]): boolean {
+    if (requiredRoles.length === 0) return true;
+    if (!userRole) return false;
+    return requiredRoles.some((r) => String(r).toLowerCase() === userRole);
   }
 
   private validatePermissions(

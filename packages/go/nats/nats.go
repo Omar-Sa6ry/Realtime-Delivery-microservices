@@ -95,9 +95,18 @@ func (c *NatsClient) Close() {
 }
 
 func (c *NatsClient) Publish(subject string, data interface{}) error {
-	bytes, err := json.Marshal(data)
-	if err != nil {
-		return fmt.Errorf("failed to marshal publish payload: %w", err)
+	var bytes []byte
+	var err error
+	switch v := data.(type) {
+	case []byte:
+		bytes = v
+	case json.RawMessage:
+		bytes = []byte(v)
+	default:
+		bytes, err = json.Marshal(data)
+		if err != nil {
+			return fmt.Errorf("failed to marshal publish payload: %w", err)
+		}
 	}
 
 	err = c.nc.Publish(subject, bytes)

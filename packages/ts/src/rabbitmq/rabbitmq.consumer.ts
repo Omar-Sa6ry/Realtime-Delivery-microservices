@@ -154,18 +154,24 @@ export abstract class BaseRabbitMQConsumer implements OnModuleInit, OnModuleDest
       durable: true,
       arguments: buildExchangeArguments(this.exchange),
     });
+    const queueArguments = buildQueueArguments(this.queue);
     await this.channel.assertQueue(this.queue, {
       durable: true,
-      arguments: buildQueueArguments(this.queue),
+      arguments: queueArguments,
     });
     for (const routingKey of this.routingKeys) {
       await this.channel.bindQueue(this.queue, this.exchange, routingKey);
     }
 
+    const consumeOptions: amqp.Options.Consume = { noAck: false };
+    if (queueArguments['x-queue-type'] === 'stream') {
+      consumeOptions.arguments = { 'x-stream-offset': 'last' };
+    }
+
     const { consumerTag } = await this.channel.consume(
       this.queue,
       (msg) => void this.onMessage(msg),
-      { noAck: false },
+      consumeOptions,
     );
     this.consumerTag = consumerTag;
   }

@@ -34,11 +34,45 @@ spec:
                 port:
                   number: 4012
                   
-          # media-service WebSocket
+          # gateway-service health & ping
+          - path: /ping
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway-srv
+                port:
+                  number: 4000
+
+          - path: /health
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway-srv
+                port:
+                  number: 4000
+
+          # realtime WebSocket (via api-gateway proxy)
           - path: /ws
             pathType: Prefix
             backend:
               service:
-                name: media-srv
+                name: api-gateway-srv
                 port:
-                  number: 4003
+                  number: 4000
+
+          - path: /realtime
+            pathType: Exact
+            backend:
+              service:
+                name: api-gateway-srv
+                port:
+                  number: 4000
+
+          # localstack S3 presigned URL proxy (dev/local)
+          - path: /localstack
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway-srv
+                port:
+                  number: 4000

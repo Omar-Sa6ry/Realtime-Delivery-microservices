@@ -46,7 +46,7 @@ data:
   S3_PRESIGNED_URL_EXPIRY: "3600"
   S3_MULTIPART_MIN_PART_SIZE: "5242880"
   S3_LIFECYCLE_ABORT_DAYS: "7"
-  S3_BUCKET_NAME: "delivery-micro"
+  S3_BUCKET_NAME: "delivery-media-development"
   S3_PUBLIC_ENDPOINT: "http://localhost:4566"
 
   # Worker pool sizes

@@ -6,3 +6,35 @@ resources:
 
 commonAnnotations:
   delivery.example/environment: production
+
+# Production overrides — secrets and environment-specific URLs/origins MUST be
+# supplied via Secret Manager / external-secrets in the target cluster.
+patches:
+  - target:
+      kind: ConfigMap
+      name: analytics-service-config
+    patch: |-
+      - op: replace
+        path: /data/NODE_ENV
+        value: "production"
+  - target:
+      kind: ConfigMap
+      name: driver-service-config
+    patch: |-
+      - op: replace
+        path: /data/NODE_ENV
+        value: "production"
+  - target:
+      kind: ConfigMap
+      name: media-service-config
+    patch: |-
+      - op: replace
+        path: /data/NODE_ENV
+        value: "production"
+  - target:
+      kind: ConfigMap
+      name: payment-service-config
+    patch: |-
+      - op: replace
+        path: /data/NODE_ENV
+        value: "production"

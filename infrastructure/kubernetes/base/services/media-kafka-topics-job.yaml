@@ -46,6 +46,7 @@ spec:
           payment.capture.started
           payment.captured
           payment.capture.failed
+          payment.completed
           payment.cancelled
           payment.refund.started
           payment.refunded
@@ -68,9 +69,21 @@ spec:
           media.delete.requested
           media.deleted
           media.delete.failed
+          media.upload.created.dlq
           media.upload.completed.dlq
+          media.upload.aborted.dlq
+          media.scan.started.dlq
           media.scan.completed.dlq
+          media.scan.failed.dlq
+          media.processing.started.dlq
+          media.processing.completed.dlq
+          media.processing.failed.dlq
+          media.ready.dlq
           media.delete.requested.dlq
+          media.deleted.dlq
+          media.delete.failed.dlq
+          driver.no_driver_available
+          driver.search.retry
           realtime.delivery.dlq
           realtime.payment.dlq
           "

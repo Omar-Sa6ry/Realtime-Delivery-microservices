@@ -69,8 +69,31 @@ func TestNewHubInitializesState(t *testing.T) {
 	if h.handlerReg == nil {
 		t.Fatal("handlerReg is nil")
 	}
-	if h.upgrader.CheckOrigin == nil || !h.upgrader.CheckOrigin(nil) {
-		t.Error("CheckOrigin should allow all origins")
+	if h.upgrader.CheckOrigin == nil {
+		t.Fatal("CheckOrigin must be configured")
+	}
+	if h.upgrader.CheckOrigin(nil) {
+		t.Error("CheckOrigin should reject nil request")
+	}
+	reqNoOrigin := httptest.NewRequest(http.MethodGet, "http://example.com/ws", nil)
+	if !h.upgrader.CheckOrigin(reqNoOrigin) {
+		t.Error("CheckOrigin should allow missing Origin header")
+	}
+	reqSameOrigin := httptest.NewRequest(http.MethodGet, "http://example.com/ws", nil)
+	reqSameOrigin.Header.Set("Origin", "http://example.com")
+	if !h.upgrader.CheckOrigin(reqSameOrigin) {
+		t.Error("CheckOrigin should allow same-origin request")
+	}
+	reqLocal := httptest.NewRequest(http.MethodGet, "http://api.example.com/ws", nil)
+	reqLocal.Header.Set("Origin", "http://localhost:5173")
+	if !h.upgrader.CheckOrigin(reqLocal) {
+		t.Error("CheckOrigin should allow localhost in dev mode")
+	}
+	prodHub := NewHub(nil, discardLogger(), &config.Config{Environment: "production", WSRateLimitPerSecond: rate.Limit(100), WSRateLimitBurst: 100})
+	reqEvil := httptest.NewRequest(http.MethodGet, "http://api.example.com/ws", nil)
+	reqEvil.Header.Set("Origin", "https://evil.example")
+	if prodHub.upgrader.CheckOrigin(reqEvil) {
+		t.Error("CheckOrigin should reject untrusted origin in production")
 	}
 	if h.rateLimit != 100 || h.rateBurst != 100 {
 		t.Errorf("rate = %v burst %d", h.rateLimit, h.rateBurst)

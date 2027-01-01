@@ -92,8 +92,16 @@ func (uc *RenewPresignedUseCase) Execute(ctx context.Context, in RenewPresignedI
 		return nil, fmt.Errorf("update session expiry: %w", err)
 	}
 
-	// 8. Update cache TTL for upload progress
-	_ = uc.cache.SetUploadProgress(ctx, in.UploadID, 0, expiry)
+	// 8. Refresh upload progress cache TTL without resetting completed progress.
+	percent := 0
+	if cachedPercent, found, cacheErr := uc.cache.GetUploadProgress(ctx, in.UploadID); cacheErr == nil && found {
+		percent = cachedPercent
+	} else if session.TotalParts > 0 && len(session.CompletedParts) > 0 {
+		percent = (len(session.CompletedParts) * 100) / session.TotalParts
+	}
+	if percent > 0 {
+		_ = uc.cache.SetUploadProgress(ctx, in.UploadID, percent, expiry)
+	}
 
 	return &RenewPresignedOutput{
 		UploadID:       session.UploadID,

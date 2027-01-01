@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 
+	"github.com/google/uuid"
 	kafkago "github.com/segmentio/kafka-go"
 	kafkaadapter "github.com/Omar-Sa6ry/Realtime-Delivery-microservices/services/media-service/internal/adapters/kafka"
 	"github.com/Omar-Sa6ry/Realtime-Delivery-microservices/services/media-service/internal/domain"
@@ -64,8 +66,8 @@ func (w *Worker) processDelete(ctx context.Context, payload deletePayload, trace
 		return fmt.Errorf("fetch media for deletion: %w", err)
 	}
 
-	// Build list of all object keys to delete (original + all versions)
-	prefix := buildPrefix(payload.UserID, media.MediaID)
+	// Build prefix from the stored object key so both delivery-scoped and user-scoped keys are deleted.
+	prefix := prefixForMedia(payload.UserID, media)
 	objectKeys, err := w.storage.ListObjectsWithPrefix(ctx, prefix)
 	if err != nil {
 		return fmt.Errorf("list objects for deletion prefix %q: %w", prefix, err)
@@ -91,7 +93,7 @@ func (w *Worker) processDelete(ctx context.Context, payload deletePayload, trace
 	}
 
 	// Publish media.deleted event
-	eventBytes, _ := kafkaadapter.MarshalEnvelope("", kafkaadapter.TopicMediaDeleted, traceID,
+	eventBytes, _ := kafkaadapter.MarshalEnvelope(uuid.NewString(), kafkaadapter.TopicMediaDeleted, traceID,
 		map[string]interface{}{"mediaId": payload.MediaID, "userId": payload.UserID})
 	if pubErr := w.publisher.Publish(ctx, kafkaadapter.TopicMediaDeleted, payload.MediaID, eventBytes, traceID); pubErr != nil {
 		slog.Error("Delete worker: failed to publish media.deleted event", "mediaId", payload.MediaID, "error", pubErr)
@@ -99,6 +101,19 @@ func (w *Worker) processDelete(ctx context.Context, payload deletePayload, trace
 
 	slog.Info("Delete worker: media deletion complete", "mediaId", payload.MediaID)
 	return nil
+}
+
+func prefixForMedia(userID string, media *domain.Media) string {
+	if media != nil {
+		if idx := strings.Index(media.ObjectKey, "/original/"); idx >= 0 {
+			return media.ObjectKey[:idx+1]
+		}
+		if media.DeliveryID != "" {
+			return fmt.Sprintf("users/%s/deliveries/%s/media/%s/", userID, media.DeliveryID, media.MediaID)
+		}
+		return buildPrefix(userID, media.MediaID)
+	}
+	return buildPrefix(userID, "")
 }
 
 func buildPrefix(userID, mediaID string) string {

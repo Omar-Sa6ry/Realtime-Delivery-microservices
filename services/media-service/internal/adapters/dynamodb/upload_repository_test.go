@@ -202,7 +202,7 @@ func TestUploadRepositoryUpdateExpiry(t *testing.T) {
 		t.Fatalf("UpdateExpiry: %v", err)
 	}
 	body := decodeUpdateItem(t, lastTargetRequest(t, f, "UpdateItem").Body)
-	if body.UpdateExpression != "SET ExpiresAt = :expires, #ttl = :ttl, UpdatedAt = :now" {
+	if body.UpdateExpression != "SET ExpiresAt = :expires, #ttl = :ttl, GSI2_SK = :gsi2sk, UpdatedAt = :now" {
 		t.Errorf("UpdateExpression = %q", body.UpdateExpression)
 	}
 	if body.ConditionExpression != "attribute_exists(PK) AND #st = :uploading" {
@@ -210,6 +210,9 @@ func TestUploadRepositoryUpdateExpiry(t *testing.T) {
 	}
 	if got := avString(t, body.ExpressionAttributeValues, ":expires"); got != newExpiry.Format(time.RFC3339Nano) {
 		t.Errorf(":expires = %q", got)
+	}
+	if got := avString(t, body.ExpressionAttributeValues, ":gsi2sk"); got != "EXPIRES#"+newExpiry.Format(time.RFC3339Nano) {
+		t.Errorf(":gsi2sk = %q", got)
 	}
 	if got := avNumber(t, body.ExpressionAttributeValues, ":ttl"); got != strconv.FormatInt(newExpiry.Unix(), 10) {
 		t.Errorf(":ttl = %q, want %d", got, newExpiry.Unix())

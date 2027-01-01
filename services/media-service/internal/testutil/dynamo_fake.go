@@ -406,6 +406,14 @@ func (f *FakeDynamoDB) query(body []byte) (interface{}, *DynamoError) {
 		matched = matched[:req.Limit]
 		last := matched[len(matched)-1]
 		lastEvaluated = map[string]interface{}{"PK": last["PK"], "SK": last["SK"]}
+		if req.IndexName != "" {
+			if pk, ok := last[pkAttr]; ok {
+				lastEvaluated[pkAttr] = pk
+			}
+			if sk, ok := last[skAttr]; ok {
+				lastEvaluated[skAttr] = sk
+			}
+		}
 	}
 
 	resp := map[string]interface{}{

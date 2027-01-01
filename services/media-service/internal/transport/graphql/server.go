@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	sharedauth "github.com/Omar-Sa6ry/Realtime-Delivery-microservices/packages/go/auth"
@@ -91,6 +92,12 @@ func (s *Server) handleGraphQL(w http.ResponseWriter, r *http.Request) {
 			Context:        ctx,
 		}
 	case http.MethodGet:
+		query := r.URL.Query().Get("query")
+		if isMutationOperation(query) {
+			w.Header().Set("Allow", "POST")
+			writeError(w, http.StatusMethodNotAllowed, errors.New("mutations are not allowed over GET"))
+			return
+		}
 		variables, err := parseVariables(r.URL.Query().Get("variables"))
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -98,7 +105,7 @@ func (s *Server) handleGraphQL(w http.ResponseWriter, r *http.Request) {
 		}
 		params = gql.Params{
 			Schema:         s.schema,
-			RequestString:  r.URL.Query().Get("query"),
+			RequestString:  query,
 			VariableValues: variables,
 			OperationName:  r.URL.Query().Get("operationName"),
 			Context:        ctx,
@@ -113,21 +120,46 @@ func (s *Server) handleGraphQL(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, result)
 }
 
+func isMutationOperation(query string) bool {
+	query = strings.TrimPrefix(query, "\ufeff")
+	i := 0
+	n := len(query)
+	for i < n {
+		c := query[i]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',' {
+			i++
+			continue
+		}
+		if c == '#' {
+			for i < n && query[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		break
+	}
+	if !strings.HasPrefix(query[i:], "mutation") {
+		return false
+	}
+	if i+len("mutation") == n {
+		return true
+	}
+	next := query[i+len("mutation")]
+	return !(next >= 'a' && next <= 'z' || next >= 'A' && next <= 'Z' || next >= '0' && next <= '9' || next == '_')
+}
+
 func requestContext(r *http.Request) context.Context {
 	ctx := r.Context()
-	userID := r.Header.Get(sharedconstants.HeaderXUserId)
-	userRole := r.Header.Get(sharedconstants.HeaderXUserRole)
-	if userID == "" || userRole == "" {
-		if authHeader := r.Header.Get("Authorization"); authHeader != "" {
-			if claims, err := sharedauth.Authenticate(authHeader); err == nil {
-				if userID == "" {
-					userID = claims.UserID()
-				}
-				if userRole == "" {
-					userRole = claims.Role
-				}
-			}
+	var userID, userRole string
+	if authHeader := r.Header.Get("Authorization"); authHeader != "" {
+		// Always verify JWT when Authorization is present; never allow header spoofing.
+		if claims, err := sharedauth.Authenticate(authHeader); err == nil {
+			userID = claims.UserID()
+			userRole = claims.Role
 		}
+	} else {
+		userID = r.Header.Get(sharedconstants.HeaderXUserId)
+		userRole = r.Header.Get(sharedconstants.HeaderXUserRole)
 	}
 	lang := r.Header.Get("x-lang")
 	if lang == "" {

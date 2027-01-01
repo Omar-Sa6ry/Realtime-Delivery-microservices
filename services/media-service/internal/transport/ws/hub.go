@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -80,13 +83,52 @@ type Hub struct {
 	handlerReg   *handlerRegistry
 }
 
+func buildCheckOrigin(cfg *config.Config) func(*http.Request) bool {
+	allowed := make(map[string]struct{})
+	if raw := strings.TrimSpace(os.Getenv("WS_ALLOWED_ORIGINS")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if origin := strings.TrimSuffix(strings.TrimSpace(part), "/"); origin != "" {
+				allowed[strings.ToLower(origin)] = struct{}{}
+			}
+		}
+	}
+	isDev := cfg == nil || cfg.IsDev()
+
+	return func(r *http.Request) bool {
+		if r == nil {
+			return false
+		}
+		origin := strings.TrimSuffix(strings.TrimSpace(r.Header.Get("Origin")), "/")
+		if origin == "" {
+			return true
+		}
+		u, err := url.Parse(origin)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return false
+		}
+		if _, ok := allowed[strings.ToLower(origin)]; ok {
+			return true
+		}
+		if strings.EqualFold(u.Host, r.Host) {
+			return true
+		}
+		if isDev {
+			host := strings.ToLower(u.Hostname())
+			if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 func NewHub(natsClient *sharednats.NatsClient, logger *slog.Logger, cfg *config.Config) *Hub {
 	return &Hub{
 		connections: make(map[string]map[*Connection]bool),
 		natsClient:  natsClient,
 		logger:      logger.With("component", "media-ws-hub"),
 		upgrader: gorilla.Upgrader{
-			CheckOrigin:     func(r *http.Request) bool { return true },
+			CheckOrigin:     buildCheckOrigin(cfg),
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
 		},

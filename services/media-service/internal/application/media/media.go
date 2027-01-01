@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -69,7 +70,20 @@ func (uc *ListMediaUseCase) Execute(ctx context.Context, in ListMediaInput) ([]*
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	return uc.mediaRepo.ListByOwner(ctx, in.OwnerID, limit, in.Cursor)
+	items, nextCursor, err := uc.mediaRepo.ListByOwner(ctx, in.OwnerID, limit, in.Cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	if filter := strings.TrimSpace(in.StatusFilter); filter != "" {
+		filtered := make([]*domain.Media, 0, len(items))
+		for _, m := range items {
+			if m != nil && strings.EqualFold(string(m.Status), filter) {
+				filtered = append(filtered, m)
+			}
+		}
+		items = filtered
+	}
+	return items, nextCursor, nil
 }
 
 type DeleteMediaUseCase struct {
@@ -105,12 +119,25 @@ func (uc *DeleteMediaUseCase) ExecuteWithAdmin(ctx context.Context, userID, medi
 		return domain.ErrUnauthorized
 	}
 
-	// 2. Idempotency
-	if idempotencyKey != "" {
-		idem, _ := uc.cache.CheckAndStoreIdempotency(ctx, userID, "delete:"+mediaID, nil, 24*time.Hour)
-		if idem != nil && idem.Exists {
+	// 2. Idempotency — honor caller's key (fallback to "delete:" + mediaID when empty),
+	// and roll back the reservation if the transition fails.
+	idemKey := idempotencyKey
+	if idemKey == "" {
+		idemKey = "delete:" + mediaID
+	}
+	idemReserved := false
+	idemCommitted := false
+	idem, idemErr := uc.cache.CheckAndStoreIdempotency(ctx, userID, idemKey, nil, 24*time.Hour)
+	if idemErr == nil && idem != nil {
+		if idem.Exists {
 			return nil // already accepted
 		}
+		idemReserved = true
+		defer func() {
+			if idemReserved && !idemCommitted {
+				_ = uc.cache.DeleteKey(ctx, fmt.Sprintf("idempotency:%s:%s", userID, idemKey))
+			}
+		}()
 	}
 
 	// 3. Transition to DELETING (state machine validates the transition)
@@ -144,6 +171,7 @@ func (uc *DeleteMediaUseCase) ExecuteWithAdmin(ctx context.Context, userID, medi
 		logger.Error("Failed to create delete outbox event", "mediaId", mediaID, "error", err)
 	}
 
+	idemCommitted = true
 	logger.Info("Media deletion accepted", "mediaId", mediaID, "userId", userID)
 	return nil
 }

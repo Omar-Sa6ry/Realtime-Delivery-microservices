@@ -63,7 +63,9 @@ func TestFileTypeValidator_ValidateExtension(t *testing.T) {
 		{"zip_match", "archive.zip", "application/zip", false},
 		{"mismatch", "photo.txt", "image/png", true},
 		{"no_extension", "README", "image/png", true},
-		{"content_type_without_extension_map_entry", "file.bin", "image/avif", false},
+		{"avif_match", "photo.avif", "image/avif", false},
+		{"avif_mismatch", "file.bin", "image/avif", true},
+		{"content_type_without_extension_map_entry", "file.bin", "image/x-unknown", false},
 		{"octet_stream_no_constraint", "file.bin", "application/octet-stream", false},
 		{"params_stripped", "doc.pdf", "application/pdf; charset=binary", false},
 	}

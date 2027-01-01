@@ -159,18 +159,20 @@ func (r *UploadRepository) UpdateCompletedParts(ctx context.Context, uploadID st
 
 func (r *UploadRepository) UpdateExpiry(ctx context.Context, uploadID string, expiresAt time.Time) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	expiresStr := expiresAt.UTC().Format(time.RFC3339Nano)
 	_, err := r.client.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName: aws.String(r.tableName),
 		Key: map[string]types.AttributeValue{
 			"PK": &types.AttributeValueMemberS{Value: uploadPK(uploadID)},
 			"SK": &types.AttributeValueMemberS{Value: uploadSK()},
 		},
-		UpdateExpression:         aws.String("SET ExpiresAt = :expires, #ttl = :ttl, UpdatedAt = :now"),
+		UpdateExpression:         aws.String("SET ExpiresAt = :expires, #ttl = :ttl, GSI2_SK = :gsi2sk, UpdatedAt = :now"),
 		ConditionExpression:      aws.String("attribute_exists(PK) AND #st = :uploading"),
 		ExpressionAttributeNames: map[string]string{"#ttl": "TTL", "#st": "Status"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":expires":   &types.AttributeValueMemberS{Value: expiresAt.UTC().Format(time.RFC3339Nano)},
+			":expires":   &types.AttributeValueMemberS{Value: expiresStr},
 			":ttl":       &types.AttributeValueMemberN{Value: fmt.Sprintf("%d", expiresAt.Unix())},
+			":gsi2sk":    &types.AttributeValueMemberS{Value: "EXPIRES#" + expiresStr},
 			":now":       &types.AttributeValueMemberS{Value: now},
 			":uploading": &types.AttributeValueMemberS{Value: string(domain.UploadStatusUploading)},
 		},

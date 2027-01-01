@@ -83,9 +83,9 @@ func TestCreateSession_HappyPath(t *testing.T) {
 			if out.MediaID == "" || out.UploadID == "" || out.S3UploadID == "" {
 				t.Fatalf("ids must be generated: %+v", out)
 			}
-			wantExpiry := time.Now().Add(testSessionTTL)
+			wantExpiry := time.Now().Add(testPresignTTL)
 			if out.ExpiresAt.Before(wantExpiry.Add(-time.Minute)) || out.ExpiresAt.After(wantExpiry.Add(time.Minute)) {
-				t.Fatalf("ExpiresAt %v outside session TTL window", out.ExpiresAt)
+				t.Fatalf("ExpiresAt %v outside presign TTL window", out.ExpiresAt)
 			}
 
 			if len(d.mediaRepo.Created) != 1 {

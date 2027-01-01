@@ -2,6 +2,8 @@ package dynamodb
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -107,6 +109,10 @@ func (r *MediaRepository) GetByID(ctx context.Context, mediaID string) (*domain.
 	return itemToMedia(&item)
 }
 
+// UpdateStatus atomically transitions Status and GSI2_PK on the base table.
+// Note: PK and SK are immutable base-table keys, and GSI1_SK retains its
+// initial STATUS#<status>#CREATED#<createdAt> value written on Create so no
+// extra GetItem read is required; Status is the authoritative current status.
 func (r *MediaRepository) UpdateStatus(ctx context.Context, mediaID string, expectedCurrent, next domain.MediaStatus) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := r.client.UpdateItem(ctx, &dynamodb.UpdateItemInput{
@@ -146,11 +152,11 @@ func (r *MediaRepository) ListByOwner(ctx context.Context, ownerID string, limit
 	}
 
 	if cursor != "" {
-		input.ExclusiveStartKey = map[string]types.AttributeValue{
-			"PK":      &types.AttributeValueMemberS{Value: cursor},
-			"SK":      &types.AttributeValueMemberS{Value: mediaSK()},
-			"GSI1_PK": &types.AttributeValueMemberS{Value: ownerGSI1PK(ownerID)},
+		startKey, err := decodeMediaCursor(cursor, ownerID)
+		if err != nil {
+			return nil, "", fmt.Errorf("DynamoDB Query ListByOwner invalid cursor: %w", err)
 		}
+		input.ExclusiveStartKey = startKey
 	}
 
 	out, err := r.client.Query(ctx, input)
@@ -172,11 +178,63 @@ func (r *MediaRepository) ListByOwner(ctx context.Context, ownerID string, limit
 
 	var nextCursor string
 	if out.LastEvaluatedKey != nil {
-		if pk, ok := out.LastEvaluatedKey["PK"].(*types.AttributeValueMemberS); ok {
-			nextCursor = pk.Value
-		}
+		nextCursor = encodeMediaCursor(out.LastEvaluatedKey)
 	}
 	return items, nextCursor, nil
+}
+
+type mediaCursor struct {
+	PK     string `json:"pk"`
+	SK     string `json:"sk"`
+	GSI1PK string `json:"gsi1_pk"`
+	GSI1SK string `json:"gsi1_sk"`
+}
+
+func encodeMediaCursor(key map[string]types.AttributeValue) string {
+	var c mediaCursor
+	if v, ok := key["PK"].(*types.AttributeValueMemberS); ok {
+		c.PK = v.Value
+	}
+	if v, ok := key["SK"].(*types.AttributeValueMemberS); ok {
+		c.SK = v.Value
+	}
+	if v, ok := key["GSI1_PK"].(*types.AttributeValueMemberS); ok {
+		c.GSI1PK = v.Value
+	}
+	if v, ok := key["GSI1_SK"].(*types.AttributeValueMemberS); ok {
+		c.GSI1SK = v.Value
+	}
+	if c.PK == "" {
+		return ""
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeMediaCursor(cursor, ownerID string) (map[string]types.AttributeValue, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return nil, fmt.Errorf("invalid base64: %w", err)
+	}
+	var c mediaCursor
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return nil, fmt.Errorf("invalid json: %w", err)
+	}
+	if c.PK == "" || c.SK == "" || c.GSI1PK == "" || c.GSI1SK == "" {
+		return nil, fmt.Errorf("incomplete cursor key")
+	}
+	if c.GSI1PK != ownerGSI1PK(ownerID) {
+		return nil, fmt.Errorf("cursor owner mismatch")
+	}
+	return map[string]types.AttributeValue{
+		"PK":      &types.AttributeValueMemberS{Value: c.PK},
+		"SK":      &types.AttributeValueMemberS{Value: c.SK},
+		"GSI1_PK": &types.AttributeValueMemberS{Value: c.GSI1PK},
+		"GSI1_SK": &types.AttributeValueMemberS{Value: c.GSI1SK},
+	}, nil
 }
 
 func (r *MediaRepository) Delete(ctx context.Context, mediaID string) error {

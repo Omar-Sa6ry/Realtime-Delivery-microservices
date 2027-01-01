@@ -97,10 +97,17 @@ func (uc *CompleteUploadUseCase) execute(ctx context.Context, in CompleteUploadI
 		return nil, domain.ErrUploadExpired
 	}
 
-	// 4. Idempotency — allow re-calling CompleteUpload for the same session
-	if in.IdempotencyKey != "" {
-		idem, err := uc.cache.CheckAndStoreIdempotency(ctx, in.UserID, "complete:"+in.UploadID, nil, 24*time.Hour)
-		if err == nil && idem.Exists {
+	// 4. Idempotency — honor caller's key (fallback to "complete:" + uploadID when empty),
+	// and roll back the reservation if completion fails so callers can retry.
+	idemKey := in.IdempotencyKey
+	if idemKey == "" {
+		idemKey = "complete:" + in.UploadID
+	}
+	idemReserved := false
+	idemCommitted := false
+	idem, err := uc.cache.CheckAndStoreIdempotency(ctx, in.UserID, idemKey, nil, 24*time.Hour)
+	if err == nil {
+		if idem.Exists {
 			observability.RecordIdempotencyHit("completeUploadSession")
 			// Already completed — return success
 			media, _ := uc.mediaRepo.GetByID(ctx, session.MediaID)
@@ -113,6 +120,13 @@ func (uc *CompleteUploadUseCase) execute(ctx context.Context, in CompleteUploadI
 					Size:        media.Size,
 				}, nil
 			}
+		} else {
+			idemReserved = true
+			defer func() {
+				if idemReserved && !idemCommitted {
+					_ = uc.cache.DeleteKey(ctx, fmt.Sprintf("idempotency:%s:%s", in.UserID, idemKey))
+				}
+			}()
 		}
 	}
 
@@ -209,6 +223,7 @@ func (uc *CompleteUploadUseCase) execute(ctx context.Context, in CompleteUploadI
 		"size", media.Size,
 	)
 
+	idemCommitted = true
 	return &CompleteUploadOutput{
 		MediaID:     media.MediaID,
 		Status:      domain.MediaStatusUploaded,

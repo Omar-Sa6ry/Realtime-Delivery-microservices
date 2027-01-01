@@ -241,14 +241,14 @@ func TestMediaRepositoryListByOwner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListByOwner page1: %v", err)
 	}
-	if len(page1) != 1 || page1[0].MediaID != "m3" || next1 != "MEDIA#m3" {
+	if len(page1) != 1 || page1[0].MediaID != "m3" || next1 == "" {
 		t.Fatalf("page1 = %v, next %q", page1, next1)
 	}
 	page2, next2, err := repo.ListByOwner(ctx, "u1", 1, next1)
 	if err != nil {
 		t.Fatalf("ListByOwner page2: %v", err)
 	}
-	if len(page2) != 1 || page2[0].MediaID != "m2" || next2 != "MEDIA#m2" {
+	if len(page2) != 1 || page2[0].MediaID != "m2" || next2 == "" {
 		t.Fatalf("page2 = %v, next %q", page2, next2)
 	}
 	page3, next3, err := repo.ListByOwner(ctx, "u1", 1, next2)

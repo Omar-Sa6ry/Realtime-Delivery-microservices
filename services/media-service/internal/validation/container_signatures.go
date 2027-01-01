@@ -62,6 +62,17 @@ func (v *AVIValidator) ValidateSignature(header []byte) bool {
 	return hasPrefixAt(header, []byte("RIFF"), 0) && hasPrefixAt(header, []byte("AVI "), 8)
 }
 
+type AVIFValidator struct{}
+
+func (v *AVIFValidator) ContentTypes() []string {
+	return []string{"image/avif"}
+}
+
+func (v *AVIFValidator) ValidateSignature(header []byte) bool {
+	return hasPrefixAt(header, []byte("ftyp"), 4) &&
+		(hasPrefixAt(header, []byte("avif"), 8) || hasPrefixAt(header, []byte("avis"), 8))
+}
+
 type WebMValidator struct{}
 
 func (v *WebMValidator) ContentTypes() []string {
@@ -75,6 +86,7 @@ func (v *WebMValidator) ValidateSignature(header []byte) bool {
 func BuildContainerSignatureRegistry() *ContainerSignatureRegistry {
 	registry := NewContainerSignatureRegistry()
 	registry.Register(&WebPValidator{})
+	registry.Register(&AVIFValidator{})
 	registry.Register(&MP4Validator{})
 	registry.Register(&AVIValidator{})
 	registry.Register(&WebMValidator{})

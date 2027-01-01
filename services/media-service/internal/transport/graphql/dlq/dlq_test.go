@@ -225,3 +225,15 @@ func TestGetDLQStatsExistingSuffix(t *testing.T) {
 		t.Fatalf("stats = %v, want media.ready.dlq -> 0", stats)
 	}
 }
+
+func TestDLQTopicAllowlistRejectsArbitraryTopics(t *testing.T) {
+	pub := testutil.NewMockPublisher()
+	m := newTestManager(t, pub)
+
+	if _, err := m.ReplayAllDLQMessages(context.Background(), []string{"127.0.0.1:1"}, "payment.completed", 5); err == nil {
+		t.Fatal("expected ReplayAllDLQMessages to reject non-media DLQ topic")
+	}
+	if _, err := m.GetDLQStats(context.Background(), []string{"127.0.0.1:1"}, []string{"delivery.created.dlq"}); err == nil {
+		t.Fatal("expected GetDLQStats to reject non-media DLQ topic")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -146,6 +147,24 @@ func (w *Worker) scanWithClamAV(ctx context.Context, objectKey string) (infected
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", host+":"+port)
 	if err != nil {
+		env := w.cfg.Environment
+		if env == "" {
+			env = os.Getenv("APP_ENV")
+		}
+		if env == "" {
+			env = os.Getenv("NODE_ENV")
+		}
+		failOpenEnv := strings.TrimSpace(strings.ToLower(os.Getenv("CLAMAV_FAIL_OPEN")))
+		failOpen := !strings.EqualFold(env, "production")
+		if failOpenEnv == "true" {
+			failOpen = true
+		} else if failOpenEnv == "false" {
+			failOpen = false
+		}
+		if !failOpen {
+			slog.Error("ClamAV: connection failed in fail-closed mode", "error", err, "host", host, "port", port, "env", env)
+			return false, "", fmt.Errorf("clamav unavailable: %w", err)
+		}
 		slog.Warn("ClamAV: connection failed or service not deployed, proceeding with clean scan in fallback mode", "error", err, "host", host, "port", port)
 		return false, "", nil
 	}

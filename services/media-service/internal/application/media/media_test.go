@@ -230,7 +230,7 @@ func TestDeleteMedia_IdempotentReplayIsNoop(t *testing.T) {
 	if err := repo.Create(ctx, testutil.NewMedia("media-1", "user-1")); err != nil {
 		t.Fatalf("seed media: %v", err)
 	}
-	cache.IdemExisting["user-1:delete:media-1"] = true
+	cache.IdemExisting["user-1:idem-1"] = true
 
 	uc := NewDeleteMediaUseCase(repo, outbox, testutil.NewMockQuotaRepository(), cache)
 	if err := uc.Execute(ctx, "user-1", "media-1", "idem-1"); err != nil {
@@ -328,7 +328,7 @@ func TestDeleteMedia_IdempotencyWindowUsesTTL(t *testing.T) {
 		t.Fatalf("idempotency calls = %d", len(cache.IdemCalls))
 	}
 	call := cache.IdemCalls[0]
-	if call.UserID != "user-1" || call.Key != "delete:media-1" || call.TTL != 24*time.Hour {
+	if call.UserID != "user-1" || call.Key != "idem-1" || call.TTL != 24*time.Hour {
 		t.Fatalf("unexpected idempotency call: %+v", call)
 	}
 }

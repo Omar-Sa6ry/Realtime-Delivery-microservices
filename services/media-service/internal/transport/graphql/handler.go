@@ -140,13 +140,21 @@ func (h *Handler) resolveListMedia(p gql.ResolveParams) (interface{}, error) {
 
 	graphItems := make([]interface{}, 0, len(items))
 	for _, m := range items {
-		graphItems = append(graphItems, mapMedia(m, nil))
+		var versions []*domain.MediaVersion
+		if h.getMedia != nil && m != nil {
+			if out, verErr := h.getMedia.ExecuteForMedia(ctx, m); verErr == nil && out != nil {
+				versions = out.Versions
+			}
+		}
+		graphItems = append(graphItems, mapMedia(m, versions))
 	}
 
 	var nextPage *int
+	var nextCursorVal interface{}
 	if nextCursor != "" {
 		np := 2
 		nextPage = &np
+		nextCursorVal = nextCursor
 	}
 
 	return map[string]interface{}{
@@ -160,7 +168,8 @@ func (h *Handler) resolveListMedia(p gql.ResolveParams) (interface{}, error) {
 				"currentPage": 1,
 				"nextPage":    nextPage,
 			},
-			"items": graphItems,
+			"nextCursor": nextCursorVal,
+			"items":      graphItems,
 		},
 	}, nil
 }
@@ -207,6 +216,7 @@ func (h *Handler) resolveDownloadUrl(p gql.ResolveParams) (interface{}, error) {
 		MediaID:       argString(p.Args, "mediaId"),
 		VersionType:   argString(p.Args, "versionType"),
 		ExpirySeconds: argInt(p.Args, "expirySeconds"),
+		Range:         argString(p.Args, "range"),
 	})
 	if err != nil {
 		return nil, err
@@ -497,7 +507,7 @@ func (h *Handler) resolveDLQStats(p gql.ResolveParams) (interface{}, error) {
 		topics = h.dlqManager.ListDLQTopics()
 	}
 
-	stats, err := h.dlqManager.GetDLQStats(context.Background(), h.kafkaBrokers, topics)
+	stats, err := h.dlqManager.GetDLQStats(p.Context, h.kafkaBrokers, topics)
 	if err != nil {
 		return nil, err
 	}
@@ -535,17 +545,7 @@ func (h *Handler) resolveDLQReplay(p gql.ResolveParams) (interface{}, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	replayed, err := h.dlqManager.ReplayAllDLQMessages(p.Context, h.kafkaBrokers, topic, maxMessages)
 	if err != nil {
-		return map[string]interface{}{
-			"success":    false,
-			"statusCode": 500,
-			"message":    err.Error(),
-			"timeStamp":  now,
-			"data": map[string]interface{}{
-				"success":       false,
-				"replayedCount": 0,
-				"errors":        []string{err.Error()},
-			},
-		}, nil
+		return nil, err
 	}
 	return map[string]interface{}{
 		"success":    true,

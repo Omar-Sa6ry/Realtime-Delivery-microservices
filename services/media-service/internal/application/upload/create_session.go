@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"regexp"
 	"time"
 
 	sharedlogging "github.com/Omar-Sa6ry/Realtime-Delivery-microservices/packages/go/logging"
@@ -26,14 +27,17 @@ type CreateSessionInput struct {
 }
 
 type CreateSessionOutput struct {
-	MediaID        string
-	UploadID       string
-	S3UploadID     string
-	PresignedParts []ports.PresignedPart
-	PartSize       int64
-	TotalParts     int
-	ExpiresAt      time.Time
+	MediaID          string
+	UploadID         string
+	S3UploadID       string
+	PresignedParts   []ports.PresignedPart
+	PartSize         int64
+	TotalParts       int
+	ExpiresAt        time.Time
+	SessionExpiresAt time.Time
 }
+
+var validDeliveryIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 type CreateSessionUseCase struct {
 	mediaRepo   ports.MediaRepository
@@ -91,7 +95,10 @@ func (uc *CreateSessionUseCase) Execute(ctx context.Context, in CreateSessionInp
 func (uc *CreateSessionUseCase) execute(ctx context.Context, in CreateSessionInput) (*CreateSessionOutput, error) {
 	logger := sharedlogging.FromContext(ctx)
 
-	// 1. Input validation (size, content type, extension)
+	// 1. Input validation (size, content type, extension, deliveryId)
+	if in.DeliveryID != "" && !validDeliveryIDPattern.MatchString(in.DeliveryID) {
+		return nil, fmt.Errorf("validation: invalid deliveryId")
+	}
 	if err := uc.validator.ValidateUploadRequest(validation.UploadRequest{
 		FileName:    in.FileName,
 		ContentType: in.ContentType,
@@ -111,7 +118,9 @@ func (uc *CreateSessionUseCase) execute(ctx context.Context, in CreateSessionInp
 		return nil, domain.ErrRateLimitExceeded
 	}
 
-	// 3. Idempotency check — prevent duplicate sessions for the same request
+	// 3. Idempotency check — prevent duplicate sessions for the same request;
+	// roll back the reservation if any downstream step fails before completion.
+	idempotencyCommitted := false
 	if in.IdempotencyKey != "" {
 		idem, err := uc.cache.CheckAndStoreIdempotency(ctx, in.UserID, in.IdempotencyKey, nil, 24*time.Hour)
 		if err != nil {
@@ -121,6 +130,11 @@ func (uc *CreateSessionUseCase) execute(ctx context.Context, in CreateSessionInp
 			observability.RecordIdempotencyHit("createUploadSession")
 			return nil, domain.ErrIdempotencyConflict
 		}
+		defer func() {
+			if !idempotencyCommitted {
+				_ = uc.cache.DeleteKey(ctx, fmt.Sprintf("idempotency:%s:%s", in.UserID, in.IdempotencyKey))
+			}
+		}()
 	}
 
 	// 4. Quota check (DynamoDB read)
@@ -218,14 +232,21 @@ func (uc *CreateSessionUseCase) execute(ctx context.Context, in CreateSessionInp
 		"totalParts", totalParts,
 	)
 
+	idempotencyCommitted = true
+	presignExpiresAt := now.Add(uc.sessionTTL)
+	if uc.presignExpiry > 0 && uc.presignExpiry < uc.sessionTTL {
+		presignExpiresAt = now.Add(uc.presignExpiry)
+	}
+
 	return &CreateSessionOutput{
-		MediaID:        mediaID,
-		UploadID:       uploadID,
-		S3UploadID:     s3UploadID,
-		PresignedParts: presignedParts,
-		PartSize:       partSize,
-		TotalParts:     totalParts,
-		ExpiresAt:      expiresAt,
+		MediaID:          mediaID,
+		UploadID:         uploadID,
+		S3UploadID:       s3UploadID,
+		PresignedParts:   presignedParts,
+		PartSize:         partSize,
+		TotalParts:       totalParts,
+		ExpiresAt:        presignExpiresAt,
+		SessionExpiresAt: expiresAt,
 	}, nil
 }
 

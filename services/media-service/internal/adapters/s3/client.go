@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -15,11 +16,12 @@ import (
 )
 
 type Client struct {
-	s3Client       *s3.Client
-	presigner      *s3.PresignClient
-	bucketName     string
-	publicEndpoint string
-	sseKMS         bool
+	s3Client        *s3.Client
+	presigner       *s3.PresignClient
+	publicPresigner *s3.PresignClient
+	bucketName      string
+	publicEndpoint  string
+	sseKMS          bool
 }
 
 func NewClient(ctx context.Context, region, accessKeyID, secretKey, bucketName, endpoint, publicEndpoint string) (*Client, error) {
@@ -47,18 +49,32 @@ func NewClient(ctx context.Context, region, accessKeyID, secretKey, bucketName, 
 	}
 
 	s3c := s3.NewFromConfig(cfg, s3Options...)
+	trimmedPublic := strings.TrimSuffix(publicEndpoint, "/")
+	presigner := s3.NewPresignClient(s3c)
+	var publicPresigner *s3.PresignClient
+	if trimmedPublic != "" {
+		// Sign directly against the public endpoint so the SigV4 Host header matches.
+		pubClient := s3.NewFromConfig(cfg, func(o *s3.Options) {
+			o.BaseEndpoint = aws.String(trimmedPublic)
+			o.UsePathStyle = true
+		})
+		publicPresigner = s3.NewPresignClient(pubClient)
+		presigner = publicPresigner
+	}
 
 	return &Client{
-		s3Client:       s3c,
-		presigner:      s3.NewPresignClient(s3c),
-		bucketName:     bucketName,
-		publicEndpoint: strings.TrimSuffix(publicEndpoint, "/"),
-		sseKMS:         endpoint == "",
+		s3Client:        s3c,
+		presigner:       presigner,
+		publicPresigner: publicPresigner,
+		bucketName:      bucketName,
+		publicEndpoint:  trimmedPublic,
+		sseKMS:          endpoint == "",
 	}, nil
 }
 
 func (c *Client) presignableURL(raw string) string {
-	if c.publicEndpoint == "" {
+	// URLs created via publicPresigner already have the correct signed host/scheme.
+	if c.publicPresigner != nil || c.publicEndpoint == "" {
 		return raw
 	}
 	u, err := url.Parse(raw)
@@ -130,13 +146,31 @@ func (c *Client) EnsureBucketLifecycle(ctx context.Context, abortAfterDays int) 
 	return nil
 }
 
+func corsAllowedOrigins() []string {
+	raw := strings.TrimSpace(os.Getenv("S3_CORS_ALLOWED_ORIGINS"))
+	if raw == "" {
+		return []string{"http://localhost:5173", "http://localhost:3000"}
+	}
+	parts := strings.Split(raw, ",")
+	origins := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if origin := strings.TrimSpace(part); origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	if len(origins) == 0 {
+		return []string{"http://localhost:5173", "http://localhost:3000"}
+	}
+	return origins
+}
+
 func (c *Client) EnsureBucketCORS(ctx context.Context) error {
 	_, err := c.s3Client.PutBucketCors(ctx, &s3.PutBucketCorsInput{
 		Bucket: aws.String(c.bucketName),
 		CORSConfiguration: &types.CORSConfiguration{
 			CORSRules: []types.CORSRule{
 				{
-					AllowedOrigins: []string{"http://localhost:5173", "http://localhost:3000"},
+					AllowedOrigins: corsAllowedOrigins(),
 					AllowedMethods: []string{"GET", "PUT", "POST", "HEAD"},
 					AllowedHeaders: []string{"*"},
 					ExposeHeaders:  []string{"ETag", "x-amz-request-id"},

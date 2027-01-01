@@ -150,7 +150,7 @@ func TestCompleteUpload_IdempotentReplayReturnsMedia(t *testing.T) {
 	d := newUploadDeps(t)
 	f := seedCompleteFixture(t, d)
 	d.mediaRepo.Store["media-1"].Status = domain.MediaStatusReady
-	d.cache.IdemExisting["user-1:complete:upload-1"] = true
+	d.cache.IdemExisting["user-1:idem-1"] = true
 
 	in := f.input()
 	in.IdempotencyKey = "idem-1"
@@ -170,7 +170,7 @@ func TestCompleteUpload_IdempotentReplayMediaMissingFallsThrough(t *testing.T) {
 	d := newUploadDeps(t)
 	f := seedCompleteFixture(t, d)
 	delete(d.mediaRepo.Store, "media-1")
-	d.cache.IdemExisting["user-1:complete:upload-1"] = true
+	d.cache.IdemExisting["user-1:idem-1"] = true
 
 	in := f.input()
 	in.IdempotencyKey = "idem-1"

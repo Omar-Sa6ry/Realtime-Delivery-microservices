@@ -69,6 +69,7 @@ type PaginationInfo @shareable {
 
 type MediaListData {
   paginationInfo: PaginationInfo!
+  nextCursor: String
   items: [Media!]!
 }
 
@@ -87,20 +88,6 @@ type Quota {
 }
 
 # DLQ types
-type DLQMessage {
-  id: String!
-  topic: String!
-  partition: Int!
-  offset: Float!
-  key: String!
-  value: String!
-  headers: [String]
-  error: String
-  retryCount: Int!
-  createdAt: Float!
-  originalTimestamp: Float!
-}
-
 type DLQStats {
   topic: String!
   messageCount: Int!
@@ -242,8 +229,8 @@ type Query {
   uploadStatus(uploadId: String!): UploadStatusResponse!
   downloadUrl(mediaId: String!, versionType: String, expirySeconds: Int, range: String): DownloadUrlResponse!
   quota: QuotaResponse!
-  dlqTopics: [String]!
-  dlqStats(topics: [String]!): DLQStatsResponse!
+  dlqTopics: [String!]!
+  dlqStats(topics: [String]): DLQStatsResponse!
 }
 
 type Mutation {
@@ -343,6 +330,7 @@ var mediaListDataType = gql.NewObject(gql.ObjectConfig{
 	Name: "MediaListData",
 	Fields: gql.Fields{
 		"paginationInfo": &gql.Field{Type: gql.NewNonNull(paginationInfoType)},
+		"nextCursor":     &gql.Field{Type: gql.String},
 		"items":          &gql.Field{Type: gql.NewNonNull(gql.NewList(gql.NewNonNull(mediaType)))},
 	},
 })

@@ -167,7 +167,7 @@ func Load() (*Config, error) {
 	}
 
 	allowedRaw := getEnvOrDefault("MEDIA_ALLOWED_TYPES",
-		"image/jpeg,image/png,image/gif,image/webp,image/avif,video/mp4,video/quicktime,video/x-msvideo,application/pdf,application/zip,text/plain")
+		"image/jpeg,image/png,image/gif,image/webp,image/avif,video/mp4,video/quicktime,video/x-msvideo,video/webm,application/pdf,application/zip,text/plain")
 	c.AllowedContentTypes = parseCSVSet(allowedRaw)
 
 	sessionTTLSec, err := getEnvInt("MEDIA_UPLOAD_SESSION_TTL", 86400) // 24h

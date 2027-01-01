@@ -336,3 +336,6 @@ make clean
 make docker-build
 ```
 
+### Default Allowed MIME Types
+`MEDIA_ALLOWED_TYPES` in `internal/config/config.go` includes `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `image/avif`, `video/mp4`, `video/quicktime`, `video/x-msvideo`, `video/webm`, `application/pdf`, `application/zip`, and `text/plain`.
+

@@ -11,6 +11,7 @@ var allowedExtensions = map[string][]string{
 	"image/png":                     {".png"},
 	"image/gif":                     {".gif"},
 	"image/webp":                    {".webp"},
+	"image/avif":                    {".avif"},
 	"video/mp4":                     {".mp4"},
 	"video/quicktime":               {".mov"},
 	"video/x-msvideo":               {".avi"},
@@ -67,6 +68,8 @@ func (v *FileTypeValidator) ValidateExtension(fileName, contentType string) erro
 }
 
 func NormalizeFileName(name string) string {
+	// Normalize Windows separators so traversal paths are stripped on Linux too.
+	name = strings.ReplaceAll(name, `\`, "/")
 	name = filepath.Base(name)
 	name = strings.Map(func(r rune) rune {
 		if r < 32 || r == 127 {

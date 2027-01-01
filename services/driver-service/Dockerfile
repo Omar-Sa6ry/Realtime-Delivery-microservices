@@ -8,7 +8,7 @@ COPY services/driver-service/go.mod services/driver-service/go.sum ./services/dr
 
 WORKDIR /app/services/driver-service
 RUN --mount=type=cache,target=/go/pkg/mod \
-    go mod download
+    GOPROXY=https://proxy.golang.org,direct sh -c 'for i in 1 2 3; do go mod download && exit 0; echo "go mod download retry $i/3..."; sleep 5; done; exit 1'
 
 WORKDIR /app
 COPY packages/go ./packages/go

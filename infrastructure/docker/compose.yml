@@ -5,7 +5,7 @@ services:
     pull_policy: missing
     container_name: redis-srv
     ports:
-      - "6379:6379"
+      - "${REDIS_HOST_PORT:-16379}:6379"
 
   nats-srv:
     image: nats:2-alpine
@@ -60,9 +60,9 @@ services:
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
       interval: 15s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
 
   kafka-srv:
     image: apache/kafka:3.8.0
@@ -124,17 +124,19 @@ services:
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 30s
+      timeout: 15s
+      retries: 20
+      start_period: 60s
 
   clickhouse-srv:
     image: clickhouse/clickhouse-server:24.12-alpine
     container_name: clickhouse-srv
     restart: unless-stopped
+    init: true
+    cpus: 1.0
     ports:
       - "${CLICKHOUSE_HTTP_PORT:-18123}:8123"
-      - "9000:9000"
+      - "${CLICKHOUSE_NATIVE_PORT:-19000}:9000"
     environment:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-analytics}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
@@ -144,9 +146,9 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1' || exit 1"]
       interval: 15s
-      timeout: 5s
-      retries: 10
-      start_period: 20s
+      timeout: 15s
+      retries: 20
+      start_period: 60s
 
   # --- Microservices ---
   user-service:
@@ -404,11 +406,13 @@ services:
   opensearch-srv:
     image: opensearchproject/opensearch:2.18.0
     container_name: opensearch-srv
+    init: true
+    cpus: 1.0
     environment:
       - discovery.type=single-node
       - plugins.security.disabled=true
       - OPENSEARCH_INITIAL_ADMIN_PASSWORD=Admin_12345678
-      - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
+      - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx768m"
     ports:
       - "9200:9200"
       - "9600:9600"
@@ -464,24 +468,30 @@ services:
       - ../../config/env/.env.${APP_ENV:-development}
     ports:
       - "4000:4000"
+      - "4099:4099"
     networks:
       default:
         aliases:
           - api-gateway-srv
     environment:
       PORT_GATEWAY: ${PORT_GATEWAY:-4000}
+      PORT_LIVENESS: ${PORT_LIVENESS:-4099}
       NODE_ENV: ${NODE_ENV:-development}
       REDIS_HOST: "redis-srv"
       REDIS_PORT: ${REDIS_PORT:-6379}
       RATE_LIMIT_LIMIT: ${RATE_LIMIT_LIMIT:-100}
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://localhost:3000}
+      ENABLED_SUBGRAPHS: ${ENABLED_SUBGRAPHS:-}
       USER_SERVICE_URL: "http://user-srv:4001/user/graphql"
       MEDIA_SUBGRAPH_URL: "http://media-srv:4005/media/graphql"
       NOTIFICATION_SERVICE_URL: "http://notification-srv:4004/notification/graphql"
       REALTIME_SERVICE_URL: "http://realtime-srv:4006/realtime/graphql"
       SEARCH_SERVICE_URL: "http://search-srv:4007/search/graphql"
       DELIVERY_SERVICE_URL: "http://delivery-srv:4003/delivery/graphql"
-      PAYMENT_SERVICE_URL: "http://payment-srv:4002/payment/graphql"
+      PAYMENT_SUBGRAPH_URL: "http://payment-srv:4002/payment/graphql"
+      DRIVER_SERVICE_URL: "http://driver-srv:4008/driver/graphql"
+      ANALYTICS_SERVICE_URL: "http://analytics-srv:4009/analytics/graphql"
       JWT_SECRET: ${JWT_SECRET}
     depends_on:
       - redis-srv
@@ -491,6 +501,9 @@ services:
       - realtime-service
       - search-service
       - delivery-service
+      - driver-service
+      - payment-service
+      - analytics-service
     volumes:
       - ../../services/api-gateway/src:/usr/src/app/services/api-gateway/src
 

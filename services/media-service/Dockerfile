@@ -13,7 +13,7 @@ COPY services/media-service/go.mod services/media-service/go.sum ./services/medi
 
 WORKDIR /workspace/services/media-service
 RUN --mount=type=cache,target=/go/pkg/mod \
-    go mod download
+    GOPROXY=https://proxy.golang.org,direct sh -c 'for i in 1 2 3; do go mod download && exit 0; echo "go mod download retry $i/3..."; sleep 5; done; exit 1'
 
 # Copy shared packages to workspace root for module replace
 WORKDIR /workspace

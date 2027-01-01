@@ -77,7 +77,7 @@ describe('UserRabbitMQPublisher', () => {
           email: 'test@example.com',
           firstName: null,
           lastName: null,
-          role: 'USER',
+          role: 'user',
           isActive: true,
         }),
         { aggregateId: 'user-123', aggregateType: 'user' },
@@ -190,7 +190,7 @@ describe('UserRabbitMQPublisher', () => {
 
       expect(rabbitmqService.publish).toHaveBeenCalledWith(
         RabbitMQExchanges.USERS,
-        UsersRoutingKeys.ALL,
+        'user.deleted',
         'user.deleted',
         {
           userId: 'user-123',

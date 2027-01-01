@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { ClientProxyFactory } from '@nestjs/microservices';
+import { of, throwError } from 'rxjs';
 import { OutboxProcessor } from './outbox.queue';
 import { Outbox } from '../database/entities/outbox.entity';
 
@@ -14,6 +15,7 @@ describe('OutboxProcessor', () => {
   const client = {
     connect: jest.fn().mockResolvedValue(undefined),
     emit: jest.fn().mockReturnValue(undefined),
+    close: jest.fn(),
   };
   const repo = {
     findOne: jest.fn(),
@@ -128,6 +130,32 @@ describe('OutboxProcessor', () => {
 
     expect(client.connect).not.toHaveBeenCalled();
     expect(client.emit).not.toHaveBeenCalled();
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it('closes the NATS client on module destroy', () => {
+    processor.onModuleDestroy();
+    expect(client.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('awaits an observable emit and does not mark processed when it errors', async () => {
+    const event = storedEvent();
+    repo.findOne.mockResolvedValue(event);
+    client.emit.mockReturnValueOnce(of(undefined));
+
+    await processor.process(job('outbox-1'));
+    expect(repo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ processed: true }),
+    );
+
+    repo.save.mockClear();
+    const failingEvent = storedEvent({ id: 'outbox-2' });
+    repo.findOne.mockResolvedValue(failingEvent);
+    client.emit.mockReturnValueOnce(throwError(() => new Error('emit failed')));
+
+    await expect(processor.process(job('outbox-2'))).rejects.toThrow(
+      'emit failed',
+    );
     expect(repo.save).not.toHaveBeenCalled();
   });
 

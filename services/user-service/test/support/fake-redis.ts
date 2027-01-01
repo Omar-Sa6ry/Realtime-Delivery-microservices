@@ -26,6 +26,7 @@ interface Entry {
 export class FakeRedisService {
   private readonly store = new Map<string, Entry>();
   private readonly hashes = new Map<string, Record<string, string>>();
+  private readonly sets = new Map<string, Set<string>>();
 
   /** Used by `HealthService.checkRedis` (`redisService.ping()`). */
   async ping(): Promise<string> {
@@ -83,10 +84,42 @@ export class FakeRedisService {
   async del(key: string): Promise<void> {
     this.store.delete(key);
     this.hashes.delete(key);
+    this.sets.delete(key);
   }
 
   async exists(key: string): Promise<boolean> {
-    return this.store.has(key) || this.hashes.has(key);
+    return (
+      this.store.has(key) || this.hashes.has(key) || this.sets.has(key)
+    );
+  }
+
+  async sAdd(key: string, ...members: string[]): Promise<number> {
+    const set = this.sets.get(key) ?? new Set<string>();
+    let added = 0;
+    for (const member of members) {
+      if (!set.has(member)) {
+        set.add(member);
+        added += 1;
+      }
+    }
+    this.sets.set(key, set);
+    return added;
+  }
+
+  async sRem(key: string, ...members: string[]): Promise<number> {
+    const set = this.sets.get(key);
+    if (!set) return 0;
+    let removed = 0;
+    for (const member of members) {
+      if (set.delete(member)) removed += 1;
+    }
+    if (set.size === 0) this.sets.delete(key);
+    return removed;
+  }
+
+  async sMembers(key: string): Promise<string[]> {
+    const set = this.sets.get(key);
+    return set ? [...set] : [];
   }
 
   async expire(key: string, ttlSeconds: number): Promise<void> {
@@ -120,11 +153,12 @@ export class FakeRedisService {
   flush(): void {
     this.store.clear();
     this.hashes.clear();
+    this.sets.clear();
   }
 
   /** Test helper: how many keys are currently alive. */
   size(): number {
-    return this.store.size + this.hashes.size;
+    return this.store.size + this.hashes.size + this.sets.size;
   }
 }
 

@@ -1,15 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import {
-  BadRequestException,
-  UnauthorizedException,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { DbUserService } from './db-user.service';
 import { Repository, DataSource, QueryRunner, EntityManager } from 'typeorm';
 import { User } from '../../common/database/entities/user.entity';
 import { Address } from '../../common/database/entities/address.entity';
 import { Outbox } from '../../common/database/entities/outbox.entity';
 import { BcryptPasswordHasher } from '../../common/security/bcrypt-password.hasher';
+import { RedisSessionRepository } from '../../common/database/repositories/redis-session.repository';
 import { OutboxWorkerService } from '../../common/messaging/outbox-worker.service';
 import { MediaGrpcService } from '../media/grpc-media.service';
 import { KafkaService } from '@delivery-micro/shard';
@@ -28,6 +25,7 @@ describe('DbUserService', () => {
   let mediaGrpcService: jest.Mocked<MediaGrpcService>;
   let kafkaService: jest.Mocked<KafkaService>;
   let i18n: jest.Mocked<I18nService>;
+  let sessionRepo: jest.Mocked<RedisSessionRepository>;
 
   const mockUser: User = {
     id: 'user-123',
@@ -110,6 +108,10 @@ describe('DbUserService', () => {
       t: jest.fn((key: string) => key),
     } as unknown as jest.Mocked<I18nService>;
 
+    sessionRepo = {
+      revokeAllUserSessions: jest.fn().mockResolvedValue(undefined),
+    } as unknown as jest.Mocked<RedisSessionRepository>;
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DbUserService,
@@ -121,6 +123,7 @@ describe('DbUserService', () => {
         { provide: MediaGrpcService, useValue: mediaGrpcService },
         { provide: KafkaService, useValue: kafkaService },
         { provide: I18nService, useValue: i18n },
+        { provide: RedisSessionRepository, useValue: sessionRepo },
       ],
     }).compile();
 
@@ -278,7 +281,7 @@ describe('DbUserService', () => {
       expect(mediaGrpcService.resolveMediaUrl).toHaveBeenCalledTimes(2);
     });
 
-    it('should set imageUrl to undefined if both retries fail', async () => {
+    it('should rethrow error if both media URL resolution attempts fail', async () => {
       const inputWithMedia: UpdateProfileInput = {
         ...updateInput,
         avatarMediaId: 'media-123',
@@ -287,14 +290,11 @@ describe('DbUserService', () => {
         new Error('Persistent error'),
       );
       userRepo.findOne.mockResolvedValue(mockUser);
-      (queryRunner.manager.save as jest.Mock).mockResolvedValue({
-        ...mockUser,
-        imageUrl: undefined,
-      });
 
-      const result = await service.updateProfile('user-123', inputWithMedia);
-
-      expect(result.imageUrl).toBeUndefined();
+      await expect(
+        service.updateProfile('user-123', inputWithMedia),
+      ).rejects.toThrow('Persistent error');
+      expect(queryRunner.manager.save).not.toHaveBeenCalled();
     });
 
     it('should validate imageUrl if provided without avatarMediaId', async () => {
@@ -376,6 +376,22 @@ describe('DbUserService', () => {
       );
       expect(passwordHasher.hash).toHaveBeenCalledWith('newPassword456');
       expect(userRepo.save).toHaveBeenCalled();
+      expect(sessionRepo.revokeAllUserSessions).toHaveBeenCalledWith(
+        'user-123',
+      );
+    });
+
+    it('should reject when new password matches old password', async () => {
+      userRepo.findOne.mockResolvedValue(mockUser);
+
+      await expect(
+        service.changePassword('user-123', {
+          passwordOld: 'samePassword123',
+          passwordNew: 'samePassword123',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(i18n.t).toHaveBeenCalledWith('user.OLD_IS_EQUAL_NEW');
+      expect(userRepo.save).not.toHaveBeenCalled();
     });
 
     it('should throw BadRequestException if user not found', async () => {
@@ -386,13 +402,14 @@ describe('DbUserService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('should throw UnauthorizedException if old password is invalid', async () => {
+    it('should throw BadRequestException if old password is invalid', async () => {
       userRepo.findOne.mockResolvedValue(mockUser);
       passwordHasher.compare.mockResolvedValue(false);
 
       await expect(
         service.changePassword('user-123', changePasswordInput),
-      ).rejects.toThrow(UnauthorizedException);
+      ).rejects.toThrow(BadRequestException);
+      expect(i18n.t).toHaveBeenCalledWith('user.INVALID_PASSWORD');
     });
   });
 
@@ -434,16 +451,13 @@ describe('DbUserService', () => {
   });
 
   describe('updateUserRole', () => {
-    it('should update user role', async () => {
+    it('should update user role when valid', async () => {
       userRepo.findOne.mockResolvedValue(mockUser);
-      userRepo.save.mockResolvedValue({
-        ...mockUser,
-        role: 'merchant' as unknown as Role,
-      });
+      userRepo.save.mockImplementation(async (u) => u as User);
 
-      const result = await service.updateUserRole('user-123', 'merchant');
+      const result = await service.updateUserRole('user-123', 'driver');
 
-      expect(result.role).toBe('merchant' as unknown as Role);
+      expect(result.role).toBe(Role.DRIVER);
       expect(userRepo.save).toHaveBeenCalled();
     });
 
@@ -451,7 +465,7 @@ describe('DbUserService', () => {
       userRepo.findOne.mockResolvedValue(null);
 
       await expect(
-        service.updateUserRole('user-123', 'merchant'),
+        service.updateUserRole('user-123', 'driver'),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -466,20 +480,18 @@ describe('DbUserService', () => {
       );
     });
 
-    it('should keep the provided value when the role is not in the enum', async () => {
+    it('should reject roles outside the Role enum with BadRequestException', async () => {
       userRepo.findOne.mockResolvedValue(mockUser);
-      userRepo.save.mockImplementation(async (u) => u as User);
 
-      await service.updateUserRole('user-123', 'super-admin');
-
-      expect(userRepo.save).toHaveBeenCalledWith(
-        expect.objectContaining({ role: 'super-admin' }),
-      );
+      await expect(
+        service.updateUserRole('user-123', 'super-admin'),
+      ).rejects.toThrow(BadRequestException);
+      expect(userRepo.save).not.toHaveBeenCalled();
     });
   });
 
   describe('toggleUserActive', () => {
-    it('should toggle user active status', async () => {
+    it('should deactivate user and revoke all sessions', async () => {
       userRepo.findOne.mockResolvedValue(mockUser);
       userRepo.save.mockResolvedValue({ ...mockUser, isActive: false });
 
@@ -487,6 +499,19 @@ describe('DbUserService', () => {
 
       expect(result.isActive).toBe(false);
       expect(userRepo.save).toHaveBeenCalled();
+      expect(sessionRepo.revokeAllUserSessions).toHaveBeenCalledWith(
+        'user-123',
+      );
+    });
+
+    it('should reactivate user without revoking sessions', async () => {
+      userRepo.findOne.mockResolvedValue({ ...mockUser, isActive: false });
+      userRepo.save.mockResolvedValue({ ...mockUser, isActive: true });
+
+      const result = await service.toggleUserActive('user-123', true);
+
+      expect(result.isActive).toBe(true);
+      expect(sessionRepo.revokeAllUserSessions).not.toHaveBeenCalled();
     });
 
     it('should throw NotFoundException if user not found', async () => {
@@ -499,7 +524,7 @@ describe('DbUserService', () => {
   });
 
   describe('deleteUser', () => {
-    it('should delete user and publish event', async () => {
+    it('should delete user, revoke all sessions, and publish event', async () => {
       userRepo.findOne.mockResolvedValue(mockUser);
       userRepo.delete.mockResolvedValue({ affected: 1, raw: [] });
 
@@ -507,6 +532,9 @@ describe('DbUserService', () => {
 
       expect(result).toBe(true);
       expect(userRepo.delete).toHaveBeenCalledWith('user-123');
+      expect(sessionRepo.revokeAllUserSessions).toHaveBeenCalledWith(
+        'user-123',
+      );
       expect(kafkaService.emit).toHaveBeenCalledWith(
         UserKafkaTopics.USER_DELETED,
         UserKafkaTopics.USER_DELETED,
@@ -689,6 +717,8 @@ describe('DbUserService', () => {
         usersThisMonth: 10,
         percentageIncrease: 25,
       });
+      const lastMonthQuery = userRepo.count.mock.calls[2][0] as any;
+      expect(lastMonthQuery.where.createdAt.type).toBe('between');
     });
 
     it('should return 100% increase if no users last month', async () => {

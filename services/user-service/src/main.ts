@@ -2,6 +2,7 @@ import { join } from 'path';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { I18nValidationException } from 'nestjs-i18n';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import { graphqlUploadExpress } from 'graphql-upload-minimal';
@@ -21,13 +22,37 @@ export const GRPC_URL = '0.0.0.0:50051';
 /** Delay before a failed bootstrap is retried. */
 export const BOOTSTRAP_RETRY_MS = 10000;
 
+const DEFAULT_CORS_ORIGINS = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://localhost:3000',
+  'https://delivery.test',
+];
+
+function getAllowedCorsOrigins(
+  raw: string | undefined = process.env.CORS_ORIGINS,
+): string[] {
+  if (!raw) return DEFAULT_CORS_ORIGINS;
+  const parsed = raw
+    .split(',')
+    .map((o) => o.trim())
+    .filter((o) => Boolean(o) && o !== '*');
+  return parsed.length > 0 ? parsed : DEFAULT_CORS_ORIGINS;
+}
+
 /**
  * Configures the HTTP pipeline (CORS, uploads, validation) and attaches the
  * NATS + gRPC transports. Exported so the unit tests can assert the wiring
  * without binding a port.
  */
 export function configureApp(app: INestApplication): void {
-  app.enableCors();
+  (app as NestExpressApplication).set?.('trust proxy', 1);
+
+  app.enableCors({
+    origin: getAllowedCorsOrigins(),
+    credentials: true,
+  });
 
   app.use(graphqlUploadExpress({ maxFileSize: 100_000_000, maxFiles: 5 }));
 
@@ -121,13 +146,20 @@ export function registerProcessHandlers(
   target: NodeJS.Process = process,
 ): void {
   target.on('uncaughtException', (err: Error) => {
-    console.error(
-      '[process] Uncaught exception (continuing):',
-      err?.message ?? err,
+    logger.error(
+      `[process] Uncaught exception: ${err?.message ?? err}`,
+      err?.stack,
+      'Process',
     );
+    target.exit(1);
   });
   target.on('unhandledRejection', (reason: unknown) => {
-    console.error('[process] Unhandled rejection (continuing):', reason);
+    const err = reason instanceof Error ? reason : new Error(String(reason));
+    logger.error(
+      `[process] Unhandled rejection: ${err.message}`,
+      err.stack,
+      'Process',
+    );
   });
 }
 

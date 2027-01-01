@@ -7,6 +7,7 @@ export interface UserSessionData {
   role: string;
   sessionId: string;
   createdAt: Date;
+  refreshTokenHash?: string;
 }
 
 @Injectable()
@@ -15,6 +16,10 @@ export class RedisSessionRepository {
 
   private sessionKey(userId: string, sessionId: string): string {
     return `user:session:${userId}:${sessionId}`;
+  }
+
+  private userSessionsKey(userId: string): string {
+    return `user:sessions:${userId}`;
   }
 
   private refreshKey(refreshTokenHash: string): string {
@@ -28,7 +33,10 @@ export class RedisSessionRepository {
     ttlSeconds: number,
   ): Promise<void> {
     const key = this.sessionKey(userId, sessionId);
+    const indexKey = this.userSessionsKey(userId);
     await this.redisService.set(key, data, ttlSeconds);
+    await this.redisService.sAdd(indexKey, sessionId);
+    await this.redisService.expire(indexKey, ttlSeconds);
   }
 
   async getSession(
@@ -42,17 +50,20 @@ export class RedisSessionRepository {
 
   async revokeSession(userId: string, sessionId: string): Promise<void> {
     const key = this.sessionKey(userId, sessionId);
+    const indexKey = this.userSessionsKey(userId);
     await this.redisService.del(key);
+    await this.redisService.sRem(indexKey, sessionId);
   }
 
   async revokeAllUserSessions(userId: string): Promise<void> {
-    const pattern = `user:session:${userId}:*`;
-    const keys = await (this.redisService as any).keys?.(pattern);
-    if (keys && keys.length > 0) {
-      for (const k of keys) {
-        await this.redisService.del(k);
+    const indexKey = this.userSessionsKey(userId);
+    const sessionIds = await this.redisService.sMembers(indexKey);
+    if (sessionIds && sessionIds.length > 0) {
+      for (const sessionId of sessionIds) {
+        await this.redisService.del(this.sessionKey(userId, sessionId));
       }
     }
+    await this.redisService.del(indexKey);
   }
 
   async storeRefreshToken(

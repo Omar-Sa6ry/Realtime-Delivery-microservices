@@ -259,6 +259,13 @@ make verify-all           # Verify both api-gateway and user-service in a single
 
 ---
 
+## Recent Updates
+
+- **Cookie-only `refreshToken`:** `AuthResolver.refreshToken` accepts omitted `input` so browser clients relying on HttpOnly `refresh_token` cookies do not fail `ValidationPipe` with `400 Bad Request`.
+- **Avatar Resolution via Media gRPC:** `updateProfile` supports `avatarMediaId` and resolves presigned URLs through `media-service` gRPC (with one short retry to handle async scan/processing completion).
+
+---
+
 ## License
 
 UNLICENSED - Proprietary internal delivery microservice.

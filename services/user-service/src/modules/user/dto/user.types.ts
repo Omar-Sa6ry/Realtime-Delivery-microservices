@@ -1,9 +1,15 @@
 import { ObjectType, Field, InputType, Directive, ID } from '@nestjs/graphql';
 import { PasswordField, PhoneField, TextField } from '@bts-soft/core';
 import { GeneralResponse } from '@delivery-micro/shard';
-import { IsBoolean, IsOptional, IsNumber, IsString } from 'class-validator';
+import {
+  IsBoolean,
+  IsOptional,
+  IsNumber,
+  IsString,
+  Min,
+  Max,
+} from 'class-validator';
 
-@Directive('@key(fields: "id")')
 @ObjectType()
 export class AddressType {
   @Field(() => ID)
@@ -140,11 +146,15 @@ export class AddAddressInput {
   @Field(() => Number, { nullable: true })
   @IsOptional()
   @IsNumber()
+  @Min(-90)
+  @Max(90)
   latitude?: number;
 
   @Field(() => Number, { nullable: true })
   @IsOptional()
   @IsNumber()
+  @Min(-180)
+  @Max(180)
   longitude?: number;
 
   @Field(() => Boolean, { nullable: true })

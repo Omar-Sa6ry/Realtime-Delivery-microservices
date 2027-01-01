@@ -133,7 +133,7 @@ describe('Profile, addresses, admin operations and federation', () => {
 
       const err = res.body.errors[0];
       expect(err.message).toBe(en.INSUFFICIENT_PERMISSIONS);
-      expect(err.extensions.statusCode).toBe(401);
+      expect(err.extensions.statusCode).toBe(403);
       expect(res.body.data ?? null).toBeNull();
     });
 
@@ -311,7 +311,7 @@ describe('Profile, addresses, admin operations and federation', () => {
 
       const err = res.body.errors[0];
       expect(err.message).toBe(en.INVALID_PASSWORD);
-      expect(err.extensions.statusCode).toBe(401);
+      expect(err.extensions.statusCode).toBe(400);
       expect(res.body.data ?? null).toBeNull();
     });
   });
@@ -692,7 +692,7 @@ describe('Profile, addresses, admin operations and federation', () => {
         headers: auth(token),
       });
       expect(promote.body.errors[0].message).toBe(en.INSUFFICIENT_PERMISSIONS);
-      expect(promote.body.errors[0].extensions.statusCode).toBe(401);
+      expect(promote.body.errors[0].extensions.statusCode).toBe(403);
 
       const remove = await gql(ctx.app, {
         query: MUTATIONS.deleteUser,

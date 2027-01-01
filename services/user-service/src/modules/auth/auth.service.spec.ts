@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { AuthService } from './auth.service';
@@ -5,7 +6,10 @@ import { Repository, DataSource, QueryRunner, EntityManager } from 'typeorm';
 import { User } from '../../common/database/entities/user.entity';
 import { Outbox } from '../../common/database/entities/outbox.entity';
 import { BcryptPasswordHasher } from '../../common/security/bcrypt-password.hasher';
-import { JwtTokenProvider } from '../../common/security/jwt-token.provider';
+import {
+  JwtTokenProvider,
+  REFRESH_TOKEN_TTL_SECONDS,
+} from '../../common/security/jwt-token.provider';
 import { RedisSessionRepository } from '../../common/database/repositories/redis-session.repository';
 import { OutboxWorkerService } from '../../common/messaging/outbox-worker.service';
 import { NotificationService } from '@bts-soft/core';
@@ -69,6 +73,7 @@ describe('AuthService', () => {
     userRepo = {
       findOne: jest.fn(),
       save: jest.fn(),
+      update: jest.fn(),
       count: jest.fn(),
     } as unknown as jest.Mocked<Repository<User>>;
 
@@ -99,12 +104,15 @@ describe('AuthService', () => {
       commitTransaction: jest.fn(),
       rollbackTransaction: jest.fn(),
       release: jest.fn(),
+      query: jest.fn().mockResolvedValue(undefined),
       manager: {
         save: jest.fn(),
+        count: jest.fn(),
       } as unknown as EntityManager,
     } as unknown as jest.Mocked<QueryRunner>;
 
     dataSource = {
+      options: { type: 'postgres' },
       createQueryRunner: jest.fn().mockReturnValue(queryRunner),
     } as unknown as jest.Mocked<DataSource>;
 
@@ -175,7 +183,7 @@ describe('AuthService', () => {
 
     beforeEach(() => {
       userRepo.findOne.mockResolvedValue(null);
-      userRepo.count.mockResolvedValue(0);
+      (queryRunner.manager.count as jest.Mock).mockResolvedValue(0);
       passwordHasher.hash.mockResolvedValue('hashed-password');
       (queryRunner.manager.save as jest.Mock).mockResolvedValue(mockUser);
       tokenProvider.generateTokens.mockResolvedValue(mockTokens);
@@ -204,11 +212,15 @@ describe('AuthService', () => {
       expect(sessionRepo.createSession).toHaveBeenCalled();
     });
 
-    it('should assign ADMIN role to first user', async () => {
-      userRepo.count.mockResolvedValue(0);
+    it('should assign ADMIN role to first user inside the transaction with advisory lock', async () => {
+      (queryRunner.manager.count as jest.Mock).mockResolvedValue(0);
 
       await service.register(registerInput);
 
+      expect(queryRunner.query).toHaveBeenCalledWith(
+        'SELECT pg_advisory_xact_lock(742910384)',
+      );
+      expect(queryRunner.manager.count).toHaveBeenCalledWith(User);
       expect(userFactory.createUser).toHaveBeenCalledWith(
         expect.any(String),
         expect.any(String),
@@ -218,10 +230,20 @@ describe('AuthService', () => {
         expect.any(String),
         expect.any(String),
       );
+      expect(sessionRepo.createSession).toHaveBeenCalledWith(
+        mockUser.id,
+        expect.any(String),
+        expect.objectContaining({
+          refreshTokenHash: createHash('sha256')
+            .update('refresh-token-123')
+            .digest('hex'),
+        }),
+        REFRESH_TOKEN_TTL_SECONDS,
+      );
     });
 
     it('should assign USER role to subsequent users', async () => {
-      userRepo.count.mockResolvedValue(5);
+      (queryRunner.manager.count as jest.Mock).mockResolvedValue(5);
 
       await service.register(registerInput);
 
@@ -234,6 +256,15 @@ describe('AuthService', () => {
         expect.any(String),
         expect.any(String),
       );
+    });
+
+    it('should reject an invalid imageUrl protocol', async () => {
+      await expect(
+        service.register({ ...registerInput, imageUrl: 'javascript:alert(1)' }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.register({ ...registerInput, imageUrl: 'not-a-url' }),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('should throw BadRequestException if email already exists', async () => {
@@ -289,7 +320,7 @@ describe('AuthService', () => {
     it('should skip the phone lookup when no phone number is given', async () => {
       const result = await service.register({
         ...registerInput,
-        phoneNumber: undefined,
+        phoneNumber: undefined as unknown as string,
       });
 
       expect(result).toBeDefined();
@@ -362,11 +393,11 @@ describe('AuthService', () => {
       expect(sessionRepo.createSession).toHaveBeenCalled();
     });
 
-    it('should throw BadRequestException if user not found', async () => {
+    it('should throw UnauthorizedException if user not found', async () => {
       userRepo.findOne.mockResolvedValue(null);
 
       await expect(service.login(loginInput)).rejects.toThrow(
-        BadRequestException,
+        UnauthorizedException,
       );
       expect(i18n.t).toHaveBeenCalledWith('user.INVALID_CREDENTIALS');
     });
@@ -460,31 +491,30 @@ describe('AuthService', () => {
       passwordNew: 'newPassword123',
     };
 
-    it('should reset password with valid token', async () => {
+    it('should reset password with valid hashed token and clear fields with SQL null', async () => {
+      const expectedHash = createHash('sha256').update('123456').digest('hex');
       const userWithToken = {
         ...mockUser,
-        resetToken: '123456',
+        resetToken: expectedHash,
         resetTokenExpiry: new Date(Date.now() + 60000),
       };
       userRepo.findOne.mockResolvedValue(userWithToken);
       passwordHasher.hash.mockResolvedValue('new-hashed-password');
-      userRepo.save.mockResolvedValue({
-        ...userWithToken,
-        passwordHash: 'new-hashed-password',
-      });
+      userRepo.update.mockResolvedValue({ affected: 1, raw: [], generatedMaps: [] });
 
       await service.resetPassword(resetPasswordInput);
 
       expect(userRepo.findOne).toHaveBeenCalledWith({
-        where: { resetToken: '123456' },
+        where: { resetToken: expectedHash },
       });
       expect(passwordHasher.hash).toHaveBeenCalledWith('newPassword123');
-      expect(userRepo.save).toHaveBeenCalledWith(
-        expect.objectContaining({
-          passwordHash: 'new-hashed-password',
-          resetToken: undefined,
-          resetTokenExpiry: undefined,
-        }),
+      expect(userRepo.update).toHaveBeenCalledWith(userWithToken.id, {
+        passwordHash: 'new-hashed-password',
+        resetToken: null,
+        resetTokenExpiry: null,
+      });
+      expect(sessionRepo.revokeAllUserSessions).toHaveBeenCalledWith(
+        userWithToken.id,
       );
     });
 
@@ -527,7 +557,18 @@ describe('AuthService', () => {
       refreshToken: 'refresh-token-123',
     };
 
-    it('should refresh token successfully', async () => {
+    it('should refresh token and rotate refreshTokenHash with 7d TTL', async () => {
+      const incomingHash = createHash('sha256')
+        .update('refresh-token-123')
+        .digest('hex');
+      const rotatedTokens = {
+        accessToken: 'access-token-456',
+        refreshToken: 'refresh-token-456',
+        expiresIn: 36000,
+      };
+      const rotatedHash = createHash('sha256')
+        .update('refresh-token-456')
+        .digest('hex');
       const tokenPayload = {
         userId: 'user-123',
         email: 'test@example.com',
@@ -542,27 +583,46 @@ describe('AuthService', () => {
         role: Role.USER,
         sessionId: 'session-123',
         createdAt: new Date(),
+        refreshTokenHash: incomingHash,
       });
       userRepo.findOne.mockResolvedValue(mockUser);
-      tokenProvider.generateTokens.mockResolvedValue(mockTokens);
+      tokenProvider.generateTokens.mockResolvedValue(rotatedTokens);
 
       const result = await service.refreshToken(refreshTokenInput);
 
       expect(result).toBeDefined();
-      expect(result.accessToken).toBe('access-token-123');
-      expect(result.refreshToken).toBe('refresh-token-123');
-      expect(tokenProvider.verifyRefreshToken).toHaveBeenCalledWith(
-        'refresh-token-123',
+      expect(result.accessToken).toBe('access-token-456');
+      expect(result.refreshToken).toBe('refresh-token-456');
+      expect(sessionRepo.createSession).toHaveBeenCalledWith(
+        'user-123',
+        'session-123',
+        expect.objectContaining({ refreshTokenHash: rotatedHash }),
+        REFRESH_TOKEN_TTL_SECONDS,
       );
-      expect(sessionRepo.getSession).toHaveBeenCalledWith(
+    });
+
+    it('should revoke session on refresh token reuse mismatch', async () => {
+      tokenProvider.verifyRefreshToken.mockResolvedValue({
+        userId: 'user-123',
+        sessionId: 'session-123',
+      } as any);
+      sessionRepo.getSession.mockResolvedValue({
+        userId: 'user-123',
+        email: 'test@example.com',
+        role: Role.USER,
+        sessionId: 'session-123',
+        createdAt: new Date(),
+        refreshTokenHash: 'different-hash',
+      });
+
+      await expect(service.refreshToken(refreshTokenInput)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(sessionRepo.revokeSession).toHaveBeenCalledWith(
         'user-123',
         'session-123',
       );
-      expect(userRepo.findOne).toHaveBeenCalledWith({
-        where: { id: 'user-123' },
-      });
-      expect(tokenProvider.generateTokens).toHaveBeenCalled();
-      expect(sessionRepo.createSession).toHaveBeenCalled();
+      expect(i18n.t).toHaveBeenCalledWith('user.INVALID_TOKEN');
     });
 
     it('should throw UnauthorizedException if refresh token invalid', async () => {

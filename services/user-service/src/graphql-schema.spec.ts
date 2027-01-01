@@ -89,7 +89,7 @@ describe('GraphQL schema', () => {
       'resetPassword(input: ResetPasswordInput!): BooleanResponse!',
     );
     expect(sdl).toContain(
-      'refreshToken(input: RefreshTokenInput!): AuthResponse!',
+      'refreshToken(input: RefreshTokenInput): AuthResponse!',
     );
     expect(sdl).toContain('logout: BooleanResponse!');
   });

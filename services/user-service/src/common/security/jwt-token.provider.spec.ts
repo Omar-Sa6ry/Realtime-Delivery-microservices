@@ -1,5 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { JwtTokenProvider } from './jwt-token.provider';
+import {
+  JwtTokenProvider,
+  DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
+  REFRESH_TOKEN_TTL_SECONDS,
+  parseJwtExpireSeconds,
+} from './jwt-token.provider';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { TokenPayload, TokenResult } from './jwt-token.provider';
@@ -20,7 +25,7 @@ describe('JwtTokenProvider', () => {
   const mockTokens: TokenResult = {
     accessToken: 'access-token-123',
     refreshToken: 'refresh-token-123',
-    expiresIn: 86400,
+    expiresIn: DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
   };
 
   beforeEach(async () => {
@@ -30,7 +35,9 @@ describe('JwtTokenProvider', () => {
     } as unknown as jest.Mocked<JwtService>;
 
     configService = {
-      get: jest.fn().mockReturnValue('test-secret'),
+      get: jest.fn((key: string) =>
+        key === 'JWT_SECRET' ? 'test-secret' : undefined,
+      ),
     } as unknown as jest.Mocked<ConfigService>;
 
     const module: TestingModule = await Test.createTestingModule({
@@ -48,6 +55,21 @@ describe('JwtTokenProvider', () => {
     jest.clearAllMocks();
   });
 
+  describe('parseJwtExpireSeconds', () => {
+    it('parses duration strings, numeric values, and falls back to 36000', () => {
+      expect(parseJwtExpireSeconds('36000s')).toBe(36000);
+      expect(parseJwtExpireSeconds('10h')).toBe(36000);
+      expect(parseJwtExpireSeconds('24h')).toBe(86400);
+      expect(parseJwtExpireSeconds('30m')).toBe(1800);
+      expect(parseJwtExpireSeconds('2d')).toBe(172800);
+      expect(parseJwtExpireSeconds('7200')).toBe(7200);
+      expect(parseJwtExpireSeconds(1800)).toBe(1800);
+      expect(parseJwtExpireSeconds('0s')).toBe(36000);
+      expect(parseJwtExpireSeconds('invalid')).toBe(36000);
+      expect(parseJwtExpireSeconds(undefined)).toBe(36000);
+    });
+  });
+
   describe('generateTokens', () => {
     it('should generate access and refresh tokens', async () => {
       jwtService.signAsync
@@ -60,35 +82,35 @@ describe('JwtTokenProvider', () => {
       expect(jwtService.signAsync).toHaveBeenCalledTimes(2);
     });
 
-    it('should use JWT_SECRET from config or default', async () => {
+    it('should use JWT_SECRET and JWT_EXPIRE from config', async () => {
+      configService.get.mockImplementation((key: string) => {
+        if (key === 'JWT_SECRET') return 'test-secret';
+        if (key === 'JWT_EXPIRE') return '24h';
+        return undefined;
+      });
       jwtService.signAsync
         .mockResolvedValueOnce('access-token')
         .mockResolvedValueOnce('refresh-token');
 
-      await service.generateTokens(mockPayload);
+      const result = await service.generateTokens(mockPayload);
 
-      const firstCall = jwtService.signAsync.mock.calls[0];
-      const secondCall = jwtService.signAsync.mock.calls[1];
-
-      expect(firstCall[1]).toEqual(
-        expect.objectContaining({ secret: 'test-secret' }),
+      expect(result.expiresIn).toBe(86400);
+      expect(jwtService.signAsync.mock.calls[0][1]).toEqual(
+        expect.objectContaining({ secret: 'test-secret', expiresIn: 86400 }),
       );
-      expect(secondCall[1]).toEqual(
-        expect.objectContaining({ secret: 'test-secret' }),
+      expect(jwtService.signAsync.mock.calls[1][1]).toEqual(
+        expect.objectContaining({
+          secret: 'test-secret',
+          expiresIn: REFRESH_TOKEN_TTL_SECONDS,
+        }),
       );
     });
 
-    it('should use default secret if not in config', async () => {
+    it('should throw if JWT_SECRET is not configured', async () => {
       configService.get.mockReturnValue(undefined);
-      jwtService.signAsync
-        .mockResolvedValueOnce('access-token')
-        .mockResolvedValueOnce('refresh-token');
 
-      await service.generateTokens(mockPayload);
-
-      const firstCall = jwtService.signAsync.mock.calls[0];
-      expect(firstCall[1]).toEqual(
-        expect.objectContaining({ secret: 'default_secret' }),
+      await expect(service.generateTokens(mockPayload)).rejects.toThrow(
+        'JWT_SECRET environment variable must be set',
       );
     });
 
@@ -111,11 +133,13 @@ describe('JwtTokenProvider', () => {
         }),
       );
       expect(accessTokenCall[1]).toEqual(
-        expect.objectContaining({ expiresIn: 86400 }),
+        expect.objectContaining({
+          expiresIn: DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
+        }),
       );
     });
 
-    it('should include correct payload in refresh token', async () => {
+    it('should include correct payload and unique jti in refresh token', async () => {
       jwtService.signAsync
         .mockResolvedValueOnce('access-token')
         .mockResolvedValueOnce('refresh-token');
@@ -128,11 +152,12 @@ describe('JwtTokenProvider', () => {
           sub: 'user-123',
           userId: 'user-123',
           sessionId: 'session-123',
+          jti: expect.any(String),
           type: 'refresh',
         }),
       );
       expect(refreshTokenCall[1]).toEqual(
-        expect.objectContaining({ expiresIn: 604800 }),
+        expect.objectContaining({ expiresIn: REFRESH_TOKEN_TTL_SECONDS }),
       );
     });
   });
@@ -170,15 +195,12 @@ describe('JwtTokenProvider', () => {
       expect(result).toBeNull();
     });
 
-    it('should use default secret if not in config', async () => {
+    it('should throw if JWT_SECRET is not configured', async () => {
       configService.get.mockReturnValue(undefined);
-      jwtService.verifyAsync.mockResolvedValue({ sub: 'user-123' });
 
-      await service.verifyAccessToken('token');
-
-      expect(jwtService.verifyAsync).toHaveBeenCalledWith('token', {
-        secret: 'default_secret',
-      });
+      await expect(service.verifyAccessToken('token')).rejects.toThrow(
+        'JWT_SECRET environment variable must be set',
+      );
     });
 
     it('should fallback to sub if userId not present', async () => {
@@ -229,18 +251,12 @@ describe('JwtTokenProvider', () => {
       expect(result).toBeNull();
     });
 
-    it('should use default secret if not in config', async () => {
+    it('should throw if JWT_SECRET is not configured', async () => {
       configService.get.mockReturnValue(undefined);
-      jwtService.verifyAsync.mockResolvedValue({
-        sub: 'user-123',
-        type: 'refresh',
-      });
 
-      await service.verifyRefreshToken('token');
-
-      expect(jwtService.verifyAsync).toHaveBeenCalledWith('token', {
-        secret: 'default_secret',
-      });
+      await expect(service.verifyRefreshToken('token')).rejects.toThrow(
+        'JWT_SECRET environment variable must be set',
+      );
     });
   });
 });

@@ -142,7 +142,8 @@ export class UserResolver {
     @Context() ctx: any,
     @Args('input') input: AddAddressInput,
   ): Promise<AddressResponse> {
-    const userId = ctx.req.user?.id || ctx.req.headers['x-user-id'];
+    const userId =
+      ctx.req.user?.id || ctx.req.user?.userId || ctx.req.headers['x-user-id'];
     const address = await this.userService.addAddress(userId, input);
     return {
       success: true,
@@ -158,7 +159,8 @@ export class UserResolver {
     @Context() ctx: any,
     @Args('addressId') addressId: string,
   ): Promise<BooleanResponse> {
-    const userId = ctx.req.user?.id || ctx.req.headers['x-user-id'];
+    const userId =
+      ctx.req.user?.id || ctx.req.user?.userId || ctx.req.headers['x-user-id'];
     await this.userService.deleteAddress(userId, addressId);
     return {
       success: true,
@@ -171,7 +173,8 @@ export class UserResolver {
   @Query(() => AddressListResponse)
   @Auth()
   async myAddresses(@Context() ctx: any): Promise<AddressListResponse> {
-    const userId = ctx.req.user?.id || ctx.req.headers['x-user-id'];
+    const userId =
+      ctx.req.user?.id || ctx.req.user?.userId || ctx.req.headers['x-user-id'];
     const user = await this.userService.findById(userId);
     return {
       success: true,
@@ -187,7 +190,8 @@ export class UserResolver {
     @Context() ctx: any,
     @Args('addressId') addressId: string,
   ): Promise<BooleanResponse> {
-    const userId = ctx.req.user?.id || ctx.req.headers['x-user-id'];
+    const userId =
+      ctx.req.user?.id || ctx.req.user?.userId || ctx.req.headers['x-user-id'];
     await this.userService.setDefaultAddress(userId, addressId);
     return {
       success: true,

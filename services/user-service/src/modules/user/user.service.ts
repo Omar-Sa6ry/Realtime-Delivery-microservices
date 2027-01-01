@@ -15,7 +15,11 @@ export class UserService {
   ) {}
 
   private async refreshCache(user: User): Promise<void> {
-    await this.redis.hSet(`user:${user.id}`, 'data', JSON.stringify(user));
+    const safeUser = { ...user } as Record<string, unknown>;
+    delete safeUser.passwordHash;
+    delete safeUser.resetToken;
+    delete safeUser.resetTokenExpiry;
+    await this.redis.hSet(`user:${user.id}`, 'data', JSON.stringify(safeUser));
     await this.redis.expire(`user:${user.id}`, 3600);
   }
 

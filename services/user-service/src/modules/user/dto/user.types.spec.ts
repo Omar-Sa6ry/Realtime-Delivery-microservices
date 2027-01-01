@@ -225,6 +225,20 @@ describe('user DTOs', () => {
       expect(problems(errors).join(' ')).toContain('must be a number');
     });
 
+    it('rejects out-of-range latitude and longitude values', async () => {
+      const latErrors = await validatePlain(AddAddressInput, {
+        ...validAddress,
+        latitude: 95,
+      });
+      const lonErrors = await validatePlain(AddAddressInput, {
+        ...validAddress,
+        longitude: -181,
+      });
+
+      expect(latErrors.map((e) => e.property)).toContain('latitude');
+      expect(lonErrors.map((e) => e.property)).toContain('longitude');
+    });
+
     it('rejects a non boolean isDefault flag', async () => {
       const errors = await validatePlain(AddAddressInput, {
         ...validAddress,

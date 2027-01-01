@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { ChannelType } from '@bts-soft/core';
 import { UserKafkaTopics } from '@delivery-micro/shard';
 import { User } from '../src/common/database/entities/user.entity';
@@ -335,12 +336,12 @@ describe('Authentication flows', () => {
       expect(await ctx.redis.keys('user:session:*')).toHaveLength(1);
     });
 
-    it('rejects an unknown e-mail with 400', async () => {
+    it('rejects an unknown e-mail with 401', async () => {
       const { res } = await loginUser(ctx, 'ghost@example.com');
 
       const err = res.body.errors[0];
       expect(err.message).toBe(en.INVALID_CREDENTIALS);
-      expect(err.extensions.statusCode).toBe(400);
+      expect(err.extensions.statusCode).toBe(401);
       expect(res.body.data ?? null).toBeNull();
     });
 
@@ -590,7 +591,10 @@ describe('Authentication flows', () => {
       const row = await users().findOne({
         where: { email: 'resetme@example.com' },
       });
-      expect(row?.resetToken).toBe(String(message.context.token));
+      const expectedHash = createHash('sha256')
+        .update(String(message.context.token))
+        .digest('hex');
+      expect(row?.resetToken).toBe(expectedHash);
       const expiry = row?.resetTokenExpiry?.getTime() ?? 0;
       expect(expiry).toBeGreaterThan(Date.now());
       expect(expiry).toBeLessThanOrEqual(Date.now() + 16 * 60 * 1000);
@@ -627,8 +631,8 @@ describe('Authentication flows', () => {
         query: MUTATIONS.forgetPassword,
         variables: { input: { email } },
       });
-      const row = await users().findOne({ where: { email } });
-      return row?.resetToken as string;
+      const lastCall = ctx.notification.send.mock.calls.at(-1);
+      return String(lastCall?.[1]?.context?.token);
     };
 
     it('rejects an unknown token', async () => {
@@ -683,19 +687,15 @@ describe('Authentication flows', () => {
       const old = await loginUser(ctx, 'changeit@example.com', 'Passw0rd1');
       expect(old.res.body.errors[0].message).toBe(en.INVALID_CREDENTIALS);
 
-      // Known behavior: `resetPassword` assigns `undefined` to the token
-      // columns, which TypeORM skips on UPDATE, so the previous values are
-      // still there until the 15-minute expiry closes the window.
+      // `resetPassword` clears the token columns so the code cannot be replayed.
       const row = await users().findOne({
         where: { email: 'changeit@example.com' },
       });
-      expect(row?.resetToken).toBe(token);
-      expect(row?.resetTokenExpiry?.getTime()).toBeGreaterThan(Date.now());
+      expect(row?.resetToken).toBeNull();
+      expect(row?.resetTokenExpiry).toBeNull();
     });
 
-    it('accepts a replay of the code while its window is still open', async () => {
-      // Documents the same known behavior: because the columns are not
-      // cleared, the code remains usable until it expires.
+    it('rejects a replay of the code after it has been used', async () => {
       await seedUser(ctx.dataSource, { email: 'replay@example.com' });
       const token = await requestCode('replay@example.com');
 
@@ -709,12 +709,12 @@ describe('Authentication flows', () => {
         query: MUTATIONS.resetPassword,
         variables: { input: { token, passwordNew: 'Another1' } },
       });
-      expect(replay.body.errors).toBeUndefined();
-      expect(replay.body.data.resetPassword.data).toBe(true);
+      expect(replay.body.errors[0].message).toBe(en.INVALID_RESET_TOKEN);
+      expect(replay.body.errors[0].extensions.statusCode).toBe(400);
 
-      // the replayed password is the one that is now active
-      const login = await loginUser(ctx, 'replay@example.com', 'Another1');
-      expect(login.res.body.errors).toBeUndefined();
+      // the first reset password remains active
+      const loginFirst = await loginUser(ctx, 'replay@example.com', 'BrandNew1');
+      expect(loginFirst.res.body.errors).toBeUndefined();
     });
   });
 });

@@ -29,6 +29,7 @@ import {
 import { BullModule } from '@nestjs/bullmq';
 import { UserRabbitMQModule } from './modules/rabbitmq/rabbitmq.module';
 import { AppResolver } from './app.resolver';
+import { parseJwtExpireSeconds } from './common/security/jwt-token.provider';
 
 @Module({
   imports: [
@@ -51,10 +52,20 @@ import { AppResolver } from './app.resolver';
       global: true,
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        secret: config.get<string>('JWT_SECRET') || 'default_secret',
-        signOptions: { expiresIn: '1d' },
-      }),
+      useFactory: (config: ConfigService) => {
+        const secret = config.get<string>('JWT_SECRET');
+        if (!secret) {
+          throw new Error('JWT_SECRET environment variable must be set');
+        }
+        return {
+          secret,
+          signOptions: {
+            expiresIn: parseJwtExpireSeconds(
+              config.get<string | number>('JWT_EXPIRE'),
+            ),
+          },
+        };
+      },
     }),
 
     TypeOrmModule.forRootAsync({
@@ -70,7 +81,7 @@ import { AppResolver } from './app.resolver';
         password: config.get<string>('POSTGRES_PASSWORD'),
         database: config.get<string>('DB_NAME', 'delivery_user_db'),
         entities: [User, Address, Outbox],
-        synchronize: true, // For development mode
+        synchronize: config.get<string>('NODE_ENV') !== 'production',
         // Survive concurrent boot: retry for ~3 minutes before giving up.
         retryAttempts: 60,
         retryDelay: 3000,
@@ -88,22 +99,30 @@ import { AppResolver } from './app.resolver';
       }),
     }),
 
-    GraphQLModule.forRoot<ApolloFederationDriverConfig>({
+    GraphQLModule.forRootAsync<ApolloFederationDriverConfig>({
       driver: ApolloFederationDriver,
-      path: '/user/graphql',
-      autoSchemaFile: {
-        federation: 2,
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => {
+        const isDev = config.get<string>('NODE_ENV') !== 'production';
+        return {
+          path: '/user/graphql',
+          autoSchemaFile: {
+            federation: 2,
+          },
+          // `res` is part of the context so the Redis rate-limiter guard can set
+          // the X-RateLimit-* / Retry-After headers on GraphQL responses too.
+          context: ({ req, res }) => ({
+            req,
+            res,
+            user: req.user,
+            language: req.headers['accept-language'] || 'en',
+          }),
+          playground: isDev,
+          introspection: isDev,
+          debug: false,
+        };
       },
-      // `res` is part of the context so the Redis rate-limiter guard can set
-      // the X-RateLimit-* / Retry-After headers on GraphQL responses too.
-      context: ({ req, res }) => ({
-        req,
-        res,
-        user: req.user,
-        language: req.headers['accept-language'] || 'en',
-      }),
-      playground: true,
-      debug: false,
     }),
 
     CommonModule,

@@ -43,7 +43,7 @@ export class RegisterInput {
   lastName: string;
 
   @PhoneField('EG', false, true, false)
-  phoneNumber?: string;
+  phoneNumber: string;
 
   @Field(() => String, { nullable: true })
   @IsOptional()

@@ -1,7 +1,6 @@
 import {
   Injectable,
   BadRequestException,
-  UnauthorizedException,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -9,12 +8,13 @@ import {
   Repository,
   DataSource,
   MoreThanOrEqual,
-  LessThanOrEqual,
+  Between,
 } from 'typeorm';
 import { User } from '../../common/database/entities/user.entity';
 import { Address } from '../../common/database/entities/address.entity';
 import { Outbox } from '../../common/database/entities/outbox.entity';
 import { BcryptPasswordHasher } from '../../common/security/bcrypt-password.hasher';
+import { RedisSessionRepository } from '../../common/database/repositories/redis-session.repository';
 import { OutboxWorkerService } from '../../common/messaging/outbox-worker.service';
 import { Role, KafkaService, UserKafkaTopics } from '@delivery-micro/shard';
 import { IdGenerator } from '@bts-soft/core';
@@ -35,6 +35,7 @@ export class DbUserService {
     private readonly mediaGrpcService: MediaGrpcService,
     private readonly kafkaService: KafkaService,
     private readonly i18n: I18nService,
+    private readonly sessionRepo: RedisSessionRepository,
   ) {}
 
   async findById(id: string): Promise<User | null> {
@@ -89,8 +90,7 @@ export class DbUserService {
             'Retry also failed for avatar URL resolution:',
             retryErr,
           );
-          // Store the mediaId so we can resolve later
-          user.imageUrl = undefined;
+          throw retryErr;
         }
       }
     } else if (imageUrl) {
@@ -172,16 +172,22 @@ export class DbUserService {
       throw new BadRequestException(this.i18n.t('user.NOT_FOUND'));
     }
 
+    if (input.passwordOld === input.passwordNew) {
+      throw new BadRequestException(this.i18n.t('user.OLD_IS_EQUAL_NEW'));
+    }
+
     const isValid = await this.passwordHasher.compare(
       input.passwordOld,
       user.passwordHash,
     );
     if (!isValid) {
-      throw new UnauthorizedException(this.i18n.t('user.INVALID_PASSWORD'));
+      throw new BadRequestException(this.i18n.t('user.INVALID_PASSWORD'));
     }
 
     user.passwordHash = await this.passwordHasher.hash(input.passwordNew);
-    return this.userRepo.save(user);
+    const saved = await this.userRepo.save(user);
+    await this.sessionRepo.revokeAllUserSessions(userId);
+    return saved;
   }
 
   async promoteUserToAdmin(id: string): Promise<User> {
@@ -203,9 +209,10 @@ export class DbUserService {
     }
 
     const normalizedRole = role.toLowerCase() as Role;
-    user.role = Object.values(Role).includes(normalizedRole)
-      ? normalizedRole
-      : (role as any);
+    if (!Object.values(Role).includes(normalizedRole)) {
+      throw new BadRequestException(`Invalid role: ${role}`);
+    }
+    user.role = normalizedRole;
     const saved = await this.userRepo.save(user);
     await this.emitUserUpdated(saved);
     return saved;
@@ -219,6 +226,9 @@ export class DbUserService {
 
     user.isActive = isActive;
     const saved = await this.userRepo.save(user);
+    if (!isActive) {
+      await this.sessionRepo.revokeAllUserSessions(id);
+    }
     await this.emitUserUpdated(saved);
     return saved;
   }
@@ -230,6 +240,10 @@ export class DbUserService {
     }
 
     const result = await this.userRepo.delete(id);
+    const deleted = (result.affected ?? 0) > 0;
+    if (deleted) {
+      await this.sessionRepo.revokeAllUserSessions(id);
+    }
 
     // Publish user.deleted event for search indexing
     try {
@@ -245,7 +259,7 @@ export class DbUserService {
       console.error('Failed to publish user.deleted event:', err);
     }
 
-    return (result.affected ?? 0) > 0;
+    return deleted;
   }
 
   async addAddress(userId: string, input: any): Promise<Address> {
@@ -323,7 +337,15 @@ export class DbUserService {
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const endOfLastMonth = new Date(now.getFullYear(), now.getMonth(), 0);
+    const endOfLastMonth = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      0,
+      23,
+      59,
+      59,
+      999,
+    );
 
     const usersThisMonth = await this.userRepo.count({
       where: { role: Role.USER, createdAt: MoreThanOrEqual(startOfMonth) },
@@ -332,8 +354,7 @@ export class DbUserService {
     const usersLastMonth = await this.userRepo.count({
       where: {
         role: Role.USER,
-        createdAt:
-          MoreThanOrEqual(startOfLastMonth) && LessThanOrEqual(endOfLastMonth),
+        createdAt: Between(startOfLastMonth, endOfLastMonth),
       },
     });
 

@@ -1,3 +1,4 @@
+import { createHash, randomInt, randomUUID } from 'crypto';
 import {
   Injectable,
   BadRequestException,
@@ -8,7 +9,10 @@ import { Repository, DataSource } from 'typeorm';
 import { User } from '../../common/database/entities/user.entity';
 import { Outbox } from '../../common/database/entities/outbox.entity';
 import { BcryptPasswordHasher } from '../../common/security/bcrypt-password.hasher';
-import { JwtTokenProvider } from '../../common/security/jwt-token.provider';
+import {
+  JwtTokenProvider,
+  REFRESH_TOKEN_TTL_SECONDS,
+} from '../../common/security/jwt-token.provider';
 import { RedisSessionRepository } from '../../common/database/repositories/redis-session.repository';
 import { OutboxWorkerService } from '../../common/messaging/outbox-worker.service';
 import { NotificationService, ChannelType } from '@bts-soft/core';
@@ -62,20 +66,11 @@ export class AuthService {
     if (existingPhone)
       throw new BadRequestException(this.i18n.t('user.PHONE_EXISTED'));
 
+    if (imageUrl && !isHttpUrl(imageUrl)) {
+      throw new BadRequestException(this.i18n.t('user.INVALID_IMAGE_URL'));
+    }
+
     const hashedPassword = await this.passwordHasher.hash(password);
-
-    const totalUsers = await this.userRepo.count();
-    const role = totalUsers === 0 ? Role.ADMIN : Role.USER;
-
-    const user = this.userFactory.createUser(
-      email,
-      hashedPassword,
-      firstName,
-      lastName,
-      role,
-      phoneNumber,
-      imageUrl,
-    );
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -85,10 +80,26 @@ export class AuthService {
     let outboxId: string;
 
     try {
+      if (this.dataSource.options?.type === 'postgres') {
+        await queryRunner.query('SELECT pg_advisory_xact_lock(742910384)');
+      }
+      const totalUsers = await queryRunner.manager.count(User);
+      const role = totalUsers === 0 ? Role.ADMIN : Role.USER;
+
+      const user = this.userFactory.createUser(
+        email,
+        hashedPassword,
+        firstName,
+        lastName,
+        role,
+        phoneNumber,
+        imageUrl,
+      );
+
       savedUser = await queryRunner.manager.save(user);
 
       const outbox = new Outbox();
-      outbox.id = crypto.randomUUID();
+      outbox.id = randomUUID();
       outbox.aggregateType = 'User';
       outbox.aggregateId = savedUser.id;
       outbox.eventType = 'user.registered';
@@ -144,7 +155,7 @@ export class AuthService {
       });
     }
 
-    const sessionId = crypto.randomUUID();
+    const sessionId = randomUUID();
     const permissions = rolePermissionsMap[savedUser.role] || [];
 
     const tokens = await this.tokenProvider.generateTokens({
@@ -164,8 +175,9 @@ export class AuthService {
         role: savedUser.role,
         sessionId,
         createdAt: new Date(),
+        refreshTokenHash: hashToken(tokens.refreshToken),
       },
-      tokens.expiresIn,
+      REFRESH_TOKEN_TTL_SECONDS,
     );
 
     return {
@@ -174,6 +186,7 @@ export class AuthService {
         email: savedUser.email,
         firstName: savedUser.firstName,
         lastName: savedUser.lastName,
+        phoneNumber: savedUser.phoneNumber,
         role: savedUser.role,
         isActive: savedUser.isActive,
         createdAt: savedUser.createdAt,
@@ -189,7 +202,7 @@ export class AuthService {
     const email = input.email.toLowerCase().trim();
     const user = await this.userRepo.findOne({ where: { email } });
     if (!user) {
-      throw new BadRequestException(this.i18n.t('user.INVALID_CREDENTIALS'));
+      throw new UnauthorizedException(this.i18n.t('user.INVALID_CREDENTIALS'));
     }
 
     const isValidPassword = await this.passwordHasher.compare(
@@ -200,7 +213,11 @@ export class AuthService {
       throw new UnauthorizedException(this.i18n.t('user.INVALID_CREDENTIALS'));
     }
 
-    const sessionId = crypto.randomUUID();
+    if (!user.isActive) {
+      throw new UnauthorizedException(this.i18n.t('user.INVALID_CREDENTIALS'));
+    }
+
+    const sessionId = randomUUID();
     const permissions = rolePermissionsMap[user.role] || [];
 
     const tokens = await this.tokenProvider.generateTokens({
@@ -220,8 +237,9 @@ export class AuthService {
         role: user.role,
         sessionId,
         createdAt: new Date(),
+        refreshTokenHash: hashToken(tokens.refreshToken),
       },
-      tokens.expiresIn,
+      REFRESH_TOKEN_TTL_SECONDS,
     );
 
     return {
@@ -230,6 +248,7 @@ export class AuthService {
         email: user.email,
         firstName: user.firstName,
         lastName: user.lastName,
+        phoneNumber: user.phoneNumber,
         role: user.role,
         isActive: user.isActive,
         createdAt: user.createdAt,
@@ -248,8 +267,8 @@ export class AuthService {
       return;
     }
 
-    const token = Math.floor(100000 + Math.random() * 900000).toString(); // 6-digit code
-    user.resetToken = token;
+    const token = randomInt(100000, 1000000).toString(); // CSPRNG 6-digit code
+    user.resetToken = hashToken(token);
     user.resetTokenExpiry = new Date(Date.now() + 15 * 60 * 1000); // 15 mins expiry
 
     await this.userRepo.save(user);
@@ -282,7 +301,7 @@ export class AuthService {
 
   async resetPassword(input: ResetPasswordInput): Promise<void> {
     const user = await this.userRepo.findOne({
-      where: { resetToken: input.token },
+      where: { resetToken: hashToken(input.token) },
     });
     if (
       !user ||
@@ -293,11 +312,12 @@ export class AuthService {
     }
 
     const hashedPassword = await this.passwordHasher.hash(input.passwordNew);
-    user.passwordHash = hashedPassword;
-    user.resetToken = undefined;
-    user.resetTokenExpiry = undefined;
-
-    await this.userRepo.save(user);
+    await this.userRepo.update(user.id, {
+      passwordHash: hashedPassword,
+      resetToken: null as unknown as string,
+      resetTokenExpiry: null as unknown as Date,
+    });
+    await this.sessionRepo.revokeAllUserSessions(user.id);
   }
 
   async logout(userId: string, sessionId: string): Promise<void> {
@@ -305,6 +325,9 @@ export class AuthService {
   }
 
   async refreshToken(input: RefreshTokenInput): Promise<AuthPayloadType> {
+    if (!input.refreshToken) {
+      throw new UnauthorizedException(this.i18n.t('user.INVALID_TOKEN'));
+    }
     const payload = await this.tokenProvider.verifyRefreshToken(
       input.refreshToken,
     );
@@ -320,8 +343,16 @@ export class AuthService {
       throw new UnauthorizedException(this.i18n.t('user.SESSION_EXPIRED'));
     }
 
+    if (
+      session.refreshTokenHash &&
+      session.refreshTokenHash !== hashToken(input.refreshToken)
+    ) {
+      await this.sessionRepo.revokeSession(payload.userId, payload.sessionId);
+      throw new UnauthorizedException(this.i18n.t('user.INVALID_TOKEN'));
+    }
+
     const user = await this.userRepo.findOne({ where: { id: payload.userId } });
-    if (!user) {
+    if (!user || !user.isActive) {
       throw new UnauthorizedException(this.i18n.t('user.NOT_FOUND'));
     }
 
@@ -344,8 +375,9 @@ export class AuthService {
         role: user.role,
         sessionId: payload.sessionId,
         createdAt: session.createdAt,
+        refreshTokenHash: hashToken(tokens.refreshToken),
       },
-      tokens.expiresIn,
+      REFRESH_TOKEN_TTL_SECONDS,
     );
 
     return {
@@ -354,6 +386,7 @@ export class AuthService {
         email: user.email,
         firstName: user.firstName,
         lastName: user.lastName,
+        phoneNumber: user.phoneNumber,
         role: user.role,
         isActive: user.isActive,
         createdAt: user.createdAt,
@@ -363,5 +396,18 @@ export class AuthService {
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
     };
+  }
+}
+
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
   }
 }

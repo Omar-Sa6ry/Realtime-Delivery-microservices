@@ -29,7 +29,7 @@ export class UserRabbitMQPublisher {
         email: user.email,
         firstName: user.firstName ?? null,
         lastName: user.lastName ?? null,
-        role: user.role ?? 'USER',
+        role: user.role ?? 'user',
         isActive: user.isActive ?? true,
         createdAt:
           user.createdAt instanceof Date
@@ -73,7 +73,7 @@ export class UserRabbitMQPublisher {
   async publishUserDeleted(userId: string): Promise<void> {
     await this.rabbitmqPublish(
       RabbitMQExchanges.USERS,
-      UsersRoutingKeys.ALL,
+      'user.deleted',
       'user.deleted',
       {
         userId,

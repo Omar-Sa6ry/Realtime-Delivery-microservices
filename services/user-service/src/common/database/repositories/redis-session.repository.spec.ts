@@ -20,7 +20,10 @@ describe('RedisSessionRepository', () => {
       set: jest.fn().mockResolvedValue(undefined),
       get: jest.fn(),
       del: jest.fn().mockResolvedValue(undefined),
-      keys: jest.fn(),
+      sAdd: jest.fn().mockResolvedValue(1),
+      sRem: jest.fn().mockResolvedValue(1),
+      sMembers: jest.fn().mockResolvedValue([]),
+      expire: jest.fn().mockResolvedValue(true),
     } as unknown as jest.Mocked<RedisService>;
 
     const module: TestingModule = await Test.createTestingModule({
@@ -38,7 +41,7 @@ describe('RedisSessionRepository', () => {
   });
 
   describe('createSession', () => {
-    it('should store session data with TTL', async () => {
+    it('should store session data with TTL and register sessionId in user set', async () => {
       await service.createSession(
         'user-123',
         'session-123',
@@ -49,6 +52,14 @@ describe('RedisSessionRepository', () => {
       expect(redisService.set).toHaveBeenCalledWith(
         'user:session:user-123:session-123',
         mockSessionData,
+        3600,
+      );
+      expect(redisService.sAdd).toHaveBeenCalledWith(
+        'user:sessions:user-123',
+        'session-123',
+      );
+      expect(redisService.expire).toHaveBeenCalledWith(
+        'user:sessions:user-123',
         3600,
       );
     });
@@ -76,47 +87,54 @@ describe('RedisSessionRepository', () => {
   });
 
   describe('revokeSession', () => {
-    it('should delete session key', async () => {
+    it('should delete session key and remove sessionId from user set', async () => {
       await service.revokeSession('user-123', 'session-123');
 
       expect(redisService.del).toHaveBeenCalledWith(
         'user:session:user-123:session-123',
       );
+      expect(redisService.sRem).toHaveBeenCalledWith(
+        'user:sessions:user-123',
+        'session-123',
+      );
     });
   });
 
   describe('revokeAllUserSessions', () => {
-    it('should delete all sessions for user', async () => {
-      const keys = [
-        'user:session:user-123:session-1',
-        'user:session:user-123:session-2',
-      ];
-      (redisService as any).keys.mockResolvedValue(keys);
+    it('should delete all sessions for user and delete the index set', async () => {
+      redisService.sMembers.mockResolvedValue(['session-1', 'session-2']);
 
       await service.revokeAllUserSessions('user-123');
 
-      expect((redisService as any).keys).toHaveBeenCalledWith(
-        'user:session:user-123:*',
+      expect(redisService.sMembers).toHaveBeenCalledWith(
+        'user:sessions:user-123',
       );
-      expect(redisService.del).toHaveBeenCalledTimes(2);
-      expect(redisService.del).toHaveBeenCalledWith(keys[0]);
-      expect(redisService.del).toHaveBeenCalledWith(keys[1]);
+      expect(redisService.del).toHaveBeenCalledTimes(3);
+      expect(redisService.del).toHaveBeenCalledWith(
+        'user:session:user-123:session-1',
+      );
+      expect(redisService.del).toHaveBeenCalledWith(
+        'user:session:user-123:session-2',
+      );
+      expect(redisService.del).toHaveBeenCalledWith('user:sessions:user-123');
     });
 
     it('should handle no sessions gracefully', async () => {
-      (redisService as any).keys.mockResolvedValue([]);
+      redisService.sMembers.mockResolvedValue([]);
 
       await service.revokeAllUserSessions('user-123');
 
-      expect(redisService.del).not.toHaveBeenCalled();
+      expect(redisService.del).toHaveBeenCalledTimes(1);
+      expect(redisService.del).toHaveBeenCalledWith('user:sessions:user-123');
     });
 
-    it('should handle null keys gracefully', async () => {
-      (redisService as any).keys.mockResolvedValue(null);
+    it('should handle null session list gracefully', async () => {
+      redisService.sMembers.mockResolvedValue(null as any);
 
       await service.revokeAllUserSessions('user-123');
 
-      expect(redisService.del).not.toHaveBeenCalled();
+      expect(redisService.del).toHaveBeenCalledTimes(1);
+      expect(redisService.del).toHaveBeenCalledWith('user:sessions:user-123');
     });
   });
 

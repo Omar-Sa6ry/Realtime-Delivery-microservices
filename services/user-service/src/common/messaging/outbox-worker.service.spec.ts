@@ -9,6 +9,7 @@ import {
 } from '@nestjs/microservices';
 import { Queue } from 'bullmq';
 import { ConfigService } from '@nestjs/config';
+import { of, throwError } from 'rxjs';
 
 jest.mock('@nestjs/microservices', () => {
   const original = jest.requireActual('@nestjs/microservices');
@@ -234,6 +235,30 @@ describe('OutboxWorkerService', () => {
       );
 
       await expect(service.reconcileOutbox()).resolves.toBeUndefined();
+    });
+
+    it('should keep event unprocessed when NATS emit observable errors', async () => {
+      mockTransactionManager.find.mockResolvedValue([mockOutboxEvent]);
+      mockClient.emit.mockReturnValue(
+        throwError(() => new Error('nats emit failed')),
+      );
+
+      await expect(service.reconcileOutbox()).resolves.toBeUndefined();
+      expect(mockTransactionManager.save).not.toHaveBeenCalled();
+    });
+
+    it('should await observable emit before marking event processed', async () => {
+      mockTransactionManager.find.mockResolvedValue([mockOutboxEvent]);
+      mockClient.emit.mockReturnValue(of(undefined));
+      mockTransactionManager.save.mockResolvedValue({
+        ...mockOutboxEvent,
+        processed: true,
+      });
+
+      await service.reconcileOutbox();
+      expect(mockTransactionManager.save).toHaveBeenCalledWith(
+        expect.objectContaining({ processed: true }),
+      );
     });
 
     it('should keep reconciling when a single event fails', async () => {

@@ -15,6 +15,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
+import { lastValueFrom } from 'rxjs';
 
 @Injectable()
 export class OutboxWorkerService implements OnModuleInit, OnModuleDestroy {
@@ -51,6 +52,7 @@ export class OutboxWorkerService implements OnModuleInit, OnModuleDestroy {
     }
     // Run reconciliation fallback check every 60 seconds (safe with SKIP LOCKED in multi-node clusters)
     this.timer = setInterval(() => this.reconcileOutbox(), 60000);
+    this.timer.unref?.();
   }
 
   onModuleDestroy() {
@@ -94,7 +96,16 @@ export class OutboxWorkerService implements OnModuleInit, OnModuleDestroy {
           for (const event of events) {
             try {
               await this.client.connect();
-              this.client.emit(event.eventType, event.payload);
+              const emitResult = this.client.emit(
+                event.eventType,
+                event.payload,
+              );
+              if (
+                emitResult &&
+                typeof (emitResult as any).subscribe === 'function'
+              ) {
+                await lastValueFrom(emitResult, { defaultValue: undefined });
+              }
 
               event.processed = true;
               await transactionalEntityManager.save(event);

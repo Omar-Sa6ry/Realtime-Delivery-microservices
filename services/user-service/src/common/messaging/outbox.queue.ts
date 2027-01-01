@@ -9,10 +9,11 @@ import {
   Transport,
 } from '@nestjs/microservices';
 import { ConfigService } from '@nestjs/config';
-import { Logger } from '@nestjs/common';
+import { Logger, OnModuleDestroy } from '@nestjs/common';
+import { lastValueFrom } from 'rxjs';
 
 @Processor('outbox-queue')
-export class OutboxProcessor extends WorkerHost {
+export class OutboxProcessor extends WorkerHost implements OnModuleDestroy {
   private readonly logger = new Logger(OutboxProcessor.name);
   private client: ClientProxy;
 
@@ -35,6 +36,10 @@ export class OutboxProcessor extends WorkerHost {
     });
   }
 
+  onModuleDestroy(): void {
+    this.client.close();
+  }
+
   async process(job: Job<any, any, string>): Promise<void> {
     const { outboxId } = job.data;
     const event = await this.outboxRepo.findOne({ where: { id: outboxId } });
@@ -46,8 +51,11 @@ export class OutboxProcessor extends WorkerHost {
     try {
       await this.client.connect();
 
-      // Publish event to NATS
-      this.client.emit(event.eventType, event.payload);
+      // Publish event to NATS and await dispatch completion
+      const emitResult = this.client.emit(event.eventType, event.payload);
+      if (emitResult && typeof (emitResult as any).subscribe === 'function') {
+        await lastValueFrom(emitResult, { defaultValue: undefined });
+      }
 
       // Mark as processed
       event.processed = true;

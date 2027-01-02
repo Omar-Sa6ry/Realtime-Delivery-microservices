@@ -1,6 +1,7 @@
 import { RemoteGraphQLDataSource } from '@apollo/gateway';
 import {
   willSendRequest,
+  didReceiveResponse,
   buildSubgraphService,
   buildService,
 } from './subgraph-service';
@@ -45,6 +46,22 @@ describe('willSendRequest', () => {
     expect(store.get('x-user-id')).toBe('u1');
     expect(store.get('x-user-role')).toBe('ADMIN');
     expect(store.get('x-user-session')).toBe('s1');
+    expect(store.get('x-session-id')).toBe('s1');
+  });
+
+  it('forwards cookie header and synthesizes authorization from access_token cookie without decoding unverified identity', () => {
+    const { request, store } = makeRequest();
+    const token = fakeToken({ sub: 'cookie-u', role: 'USER', sessionId: 'cs1' });
+    willSendRequest({
+      request,
+      context: { req: { headers: { cookie: `access_token=${token}` } } },
+    });
+
+    expect(store.has('x-user-id')).toBe(false);
+    expect(store.has('x-user-role')).toBe(false);
+    expect(store.has('x-session-id')).toBe(false);
+    expect(store.get('authorization')).toBe(`Bearer ${token}`);
+    expect(store.get('cookie')).toBe(`access_token=${token}`);
   });
 
   it('omits x-user-session when the user has no sessionId', () => {
@@ -68,11 +85,11 @@ describe('willSendRequest', () => {
     expect(store.get('x-user-role')).toBe('');
   });
 
-  it('decodes the Bearer token when context.req.user is absent', () => {
+  it('does NOT decode an unverified Bearer token when context.req.user is absent', () => {
     const { request, store } = makeRequest();
     const token = fakeToken({
       sub: 'decoded',
-      role: 'DRIVER',
+      role: 'ADMIN',
       sessionId: 'ds',
     });
     willSendRequest({
@@ -80,42 +97,10 @@ describe('willSendRequest', () => {
       context: { req: { headers: { authorization: `Bearer ${token}` } } },
     });
 
-    expect(store.get('x-user-id')).toBe('decoded');
-    expect(store.get('x-user-role')).toBe('DRIVER');
-    expect(store.get('x-user-session')).toBe('ds');
-  });
-
-  it('falls back to payload.userId when sub is absent during decode', () => {
-    const { request, store } = makeRequest();
-    const token = fakeToken({ userId: 'byUser' });
-    willSendRequest({
-      request,
-      context: { req: { headers: { authorization: `Bearer ${token}` } } },
-    });
-
-    expect(store.get('x-user-id')).toBe('byUser');
-  });
-
-  it('falls back to payload.id when sub and userId are absent during decode', () => {
-    const { request, store } = makeRequest();
-    const token = fakeToken({ id: 'byId' });
-    willSendRequest({
-      request,
-      context: { req: { headers: { authorization: `Bearer ${token}` } } },
-    });
-
-    expect(store.get('x-user-id')).toBe('byId');
-  });
-
-  it('defaults role to USER during decode when role is absent', () => {
-    const { request, store } = makeRequest();
-    const token = fakeToken({ sub: 'u' });
-    willSendRequest({
-      request,
-      context: { req: { headers: { authorization: `Bearer ${token}` } } },
-    });
-
-    expect(store.get('x-user-role')).toBe('USER');
+    expect(store.has('x-user-id')).toBe(false);
+    expect(store.has('x-user-role')).toBe(false);
+    expect(store.has('x-user-session')).toBe(false);
+    expect(store.get('authorization')).toBe(`Bearer ${token}`);
   });
 
   it('ignores a malformed token without throwing', () => {
@@ -193,10 +178,101 @@ describe('willSendRequest', () => {
     expect(store.has('accept-language')).toBe(false);
   });
 
+  it('forwards x-forwarded-for and x-real-ip headers (including arrays and req.ip fallback)', () => {
+    const { request: r1, store: s1 } = makeRequest();
+    willSendRequest({
+      request: r1,
+      context: {
+        req: {
+          headers: {
+            'x-forwarded-for': '203.0.113.1, 10.0.0.1',
+            'x-real-ip': '203.0.113.1',
+          },
+        },
+      },
+    });
+    expect(s1.get('x-forwarded-for')).toBe('203.0.113.1, 10.0.0.1');
+    expect(s1.get('x-real-ip')).toBe('203.0.113.1');
+
+    const { request: r2, store: s2 } = makeRequest();
+    willSendRequest({
+      request: r2,
+      context: {
+        req: {
+          headers: {
+            'x-forwarded-for': ['203.0.113.2', '10.0.0.2'],
+            'x-real-ip': ['203.0.113.2', '10.0.0.2'],
+          },
+        },
+      },
+    });
+    expect(s2.get('x-forwarded-for')).toBe('203.0.113.2, 10.0.0.2');
+    expect(s2.get('x-real-ip')).toBe('203.0.113.2');
+
+    const { request: r3, store: s3 } = makeRequest();
+    willSendRequest({
+      request: r3,
+      context: { req: { ip: '198.51.100.5', headers: {} } },
+    });
+    expect(s3.get('x-forwarded-for')).toBe('198.51.100.5');
+    expect(s3.has('x-real-ip')).toBe(false);
+  });
+
   it('handles an empty context (no req) without throwing', () => {
     const { request } = makeRequest();
 
     expect(() => willSendRequest({ request, context: {} })).not.toThrow();
+  });
+});
+
+describe('didReceiveResponse', () => {
+  it('forwards set-cookie headers via getSetCookie() when available', () => {
+    const append = jest.fn();
+    const response = {
+      http: {
+        headers: {
+          getSetCookie: () => ['access_token=a; HttpOnly', 'refresh_token=b; HttpOnly'],
+        },
+      },
+    };
+    const result = didReceiveResponse({
+      response,
+      context: { res: { append } },
+    });
+
+    expect(result).toBe(response);
+    expect(append).toHaveBeenCalledTimes(2);
+    expect(append).toHaveBeenCalledWith('Set-Cookie', 'access_token=a; HttpOnly');
+    expect(append).toHaveBeenCalledWith('Set-Cookie', 'refresh_token=b; HttpOnly');
+  });
+
+  it('falls back to headers.get("set-cookie") and splits multiple cookies without breaking Expires commas', () => {
+    const append = jest.fn();
+    const combined =
+      'access_token=x; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly, refresh_token=y; Path=/; Expires=Thu, 22 Oct 2026 07:28:00 GMT; HttpOnly';
+    const response = {
+      http: {
+        headers: { get: (k: string) => (k === 'set-cookie' ? combined : null) },
+      },
+    };
+    didReceiveResponse({ response, context: { req: { res: { append } } } });
+    expect(append).toHaveBeenCalledTimes(2);
+    expect(append).toHaveBeenCalledWith(
+      'Set-Cookie',
+      'access_token=x; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly',
+    );
+    expect(append).toHaveBeenCalledWith(
+      'Set-Cookie',
+      'refresh_token=y; Path=/; Expires=Thu, 22 Oct 2026 07:28:00 GMT; HttpOnly',
+    );
+  });
+
+  it('is a no-op when res or set-cookie headers are absent', () => {
+    const append = jest.fn();
+    const response = { http: { headers: { get: () => null } } };
+    expect(didReceiveResponse({ response, context: { res: { append } } })).toBe(response);
+    expect(append).not.toHaveBeenCalled();
+    expect(didReceiveResponse({ response: {}, context: {} })).toEqual({});
   });
 });
 

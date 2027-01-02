@@ -19,6 +19,13 @@ describe('formatGatewayError', () => {
         message: 'Not authorized',
         timeStamp: '2026-01-01T00:00:00.000Z',
         error: 'Forbidden',
+        extensions: {
+          code: 'FORBIDDEN',
+          error: 'Forbidden',
+          statusCode: 403,
+          success: false,
+          timeStamp: '2026-01-01T00:00:00.000Z',
+        },
       });
     });
 
@@ -68,6 +75,10 @@ describe('formatGatewayError', () => {
         statusCode: 404,
         message: 'legacy message',
         timeStamp: '2026-02-02T00:00:00.000Z',
+        extensions: {
+          code: 'NOT_FOUND',
+          statusCode: 404,
+        },
       });
     });
 
@@ -126,6 +137,18 @@ describe('formatGatewayError', () => {
       expect(result.message).toBe('plain');
     });
 
+    it('defaults statusCode to 500 for INTERNAL_SERVER_ERROR without statusCode', () => {
+      const error = {
+        message: 'unexpected failure',
+        extensions: { code: 'INTERNAL_SERVER_ERROR' },
+      };
+
+      const result = formatGatewayError(error);
+
+      expect(result.statusCode).toBe(500);
+      expect(result.extensions.code).toBe('INTERNAL_SERVER_ERROR');
+    });
+
     it('takes the first element when the message is an array', () => {
       const error = {
         message: ['first error', 'second error'],
@@ -152,6 +175,17 @@ describe('formatGatewayError', () => {
 
       expect(formatGatewayError(error).message).toBe('inner message');
     });
+  });
+
+  it('maps 401 and 429 status codes to GraphQL codes', () => {
+    expect(
+      formatGatewayError({ message: 'unauth', extensions: { statusCode: 401 } })
+        .extensions.code,
+    ).toBe('UNAUTHENTICATED');
+    expect(
+      formatGatewayError({ message: 'limited', extensions: { statusCode: 429 } })
+        .extensions.code,
+    ).toBe('TOO_MANY_REQUESTS');
   });
 
   it('does not throw for an error with no extensions', () => {

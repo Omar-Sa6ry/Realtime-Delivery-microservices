@@ -1,26 +1,47 @@
-import { CanActivate } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
+import { GqlExecutionContext } from '@nestjs/graphql';
 import { RedisService } from '@bts-soft/cache';
 import {
-  RateLimiter,
-  RateLimiterAlgorithm,
-  RedisStore,
-} from '@bts-soft/validation';
+  extractRateLimitKey,
+  GatewayRateLimiter,
+  resolveRateLimitConfig,
+  shouldSkipRateLimit,
+} from './redis-rate-limiter';
 
 /**
- * Builds the global `RateLimiter` guard instance used as an `APP_GUARD`.
- * Extracted verbatim from the historical inline `useFactory` in `app.module.ts`.
+ * Builds a Redis-backed rate-limiter guard (`CanActivate`) using the shared
+ * `GatewayRateLimiter` helper (with in-memory fallback when Redis is unavailable).
  */
 export function createRateLimiterGuard(
   redisService: RedisService,
 ): CanActivate {
-  return new ((RateLimiter as any)(
-    {
-      algorithm: RateLimiterAlgorithm.TOKEN_BUCKET,
-      limit: Number(process.env.RATE_LIMIT_LIMIT) || 100,
-      windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS) || 60_000,
-      skipIntrospection: true,
-      store: new RedisStore(redisService),
+  const limiter = new GatewayRateLimiter(
+    redisService,
+    resolveRateLimitConfig(),
+  );
+
+  return {
+    async canActivate(context: ExecutionContext): Promise<boolean> {
+      const req =
+        context.getType().toString() === 'graphql'
+          ? GqlExecutionContext.create(context).getContext().req
+          : context.switchToHttp().getRequest();
+
+      if (shouldSkipRateLimit(req)) return true;
+
+      const result = await limiter.check(extractRateLimitKey(req));
+      if (!result.allowed) {
+        throw new HttpException(
+          'Too Many Requests',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      return true;
     },
-    new RedisStore(redisService),
-  ))();
+  };
 }

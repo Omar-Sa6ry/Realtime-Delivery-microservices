@@ -72,15 +72,28 @@ describe('JwtAuthMiddleware', () => {
       });
     });
 
-    it('falls back to the default secret when JWT_SECRET is unset', async () => {
+    it('treats tokens as anonymous when JWT_SECRET is unset (no hardcoded fallback)', async () => {
       delete process.env.JWT_SECRET;
       req.headers.authorization = 'Bearer t';
-      jwtService.verifyAsync.mockResolvedValue({ sub: 'u' });
 
       await middleware.use(req, res, next);
 
+      expect(jwtService.verifyAsync).not.toHaveBeenCalled();
+      expect(req.user).toBeUndefined();
+      expect(next).toHaveBeenCalledTimes(1);
+    });
+
+    it('prefers JWT_SECRET from ConfigService when injected', async () => {
+      const configService = { get: jest.fn().mockReturnValue('config-secret') };
+      const mw = new JwtAuthMiddleware(jwtService as any, configService as any);
+      req.headers.authorization = 'Bearer t';
+      jwtService.verifyAsync.mockResolvedValue({ sub: 'u' });
+
+      await mw.use(req, res, next);
+
+      expect(configService.get).toHaveBeenCalledWith('JWT_SECRET');
       expect(jwtService.verifyAsync).toHaveBeenCalledWith('t', {
-        secret: 'super-secret-jwt-key',
+        secret: 'config-secret',
       });
     });
 
@@ -102,13 +115,13 @@ describe('JwtAuthMiddleware', () => {
       expect(req.user.userId).toBe('u-by-id');
     });
 
-    it('defaults role to USER when role is absent', async () => {
+    it('defaults role to lowercase user when role is absent', async () => {
       req.headers.authorization = 'Bearer t';
       jwtService.verifyAsync.mockResolvedValue({ sub: 'u' });
 
       await middleware.use(req, res, next);
 
-      expect(req.user.role).toBe('USER');
+      expect(req.user.role).toBe('user');
     });
 
     it('leaves sessionId undefined when absent', async () => {

@@ -5,22 +5,18 @@ import { createGatewayHarness, GatewayHarness } from './support/harness';
 /**
  * E2E: rate limiting on the API gateway.
  *
- * The global `RateLimiter` guard (from `@bts-soft/validation`) only intercepts
- * REST requests — GraphQL operations bypass Nest's guard pipeline entirely (see
- * the dedicated test below).
+ * Enforced by `RateLimitMiddleware` (`GatewayRateLimiter`), which runs as
+ * Express middleware across REST routes AND Apollo `/graphql` using Redis
+ * (with automatic in-memory fallback when Redis is unavailable).
  *
- * Implementation reality (verified against the installed library source):
- *  - `RateLimiterGuard.onModuleInit()` builds the limiter via
- *    `createAlgorithm({ ...config, ipExtractionOptions })` **without** the
- *    `store`, so `config.store` (the configured `RedisStore`) is dropped and the
- *    algorithm always falls back to `new InMemoryStore()`. The bucket therefore
- *    lives in the gateway process and is *never* written to Redis.
- *  - The key is derived from `x-forwarded-for` → `x-real-ip` → `req.ip`
- *    (`ip-extractor.util.js`), so distinct `X-Forwarded-For` values get
- *    independent budgets.
- *  - The window is a fixed (non-sliding) window: when `RATE_LIMIT_WINDOW_MS`
- *    elapses, `bucket.resetWindow()` empties the bucket and the budget is
- *    available again.
+ * Behaviour:
+ *  - Probe endpoints (`/health`, `/health/live`, `/health/ready`, `/metrics`)
+ *    and GraphQL introspection queries bypass rate limiting.
+ *  - Keys are derived from authenticated `user:<userId>` or client IP
+ *    (`x-forwarded-for` → `req.ip`).
+ *  - Sets `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`,
+ *    and `Retry-After` on `429`.
+ *  - Uses a fixed window of `RATE_LIMIT_WINDOW_MS`.
  */
 jest.setTimeout(120_000);
 
@@ -78,8 +74,16 @@ describe('Rate limiting (e2e)', () => {
     expect(res.body.message).toMatch(/too many requests|rate limit/i);
   });
 
-  it('shares one bucket across REST routes for the same client', async () => {
+  it('skips /health probe endpoints while sharing one bucket across normal routes', async () => {
     const ip = IP();
+    // Health probes must never consume the client's budget.
+    for (let i = 0; i < 5; i++) {
+      await request(app.getHttpServer())
+        .get('/health')
+        .set('x-forwarded-for', ip)
+        .expect(200);
+    }
+
     await request(app.getHttpServer())
       .get('/ping')
       .set('x-forwarded-for', ip)
@@ -89,13 +93,14 @@ describe('Rate limiting (e2e)', () => {
       .set('x-forwarded-for', ip)
       .expect(200);
     await request(app.getHttpServer())
-      .get('/health')
+      .post('/graphql')
       .set('x-forwarded-for', ip)
+      .send({ query: '{ pingForUser { statusCode success data } }' })
       .expect(200);
 
-    // fourth request in the window → rejected, on a different route too
+    // fourth non-probe request in the window → rejected
     const res = await request(app.getHttpServer())
-      .get('/health')
+      .get('/ping')
       .set('x-forwarded-for', ip)
       .expect(429);
     expect(res.body).toMatchObject({ statusCode: 429 });
@@ -155,11 +160,12 @@ describe('Rate limiting (e2e)', () => {
     expect(res.headers['x-ratelimit-remaining']).toBe('2');
   });
 
-  it('does not throttle GraphQL operations (guards do not run on the gateway pipeline)', async () => {
-    // Far beyond RATE_LIMIT_LIMIT=3; the bucket is never touched for GraphQL.
-    for (let i = 0; i < 10; i++) {
+  it('throttles GraphQL operations once the window budget is spent', async () => {
+    const ip = IP();
+    for (let i = 0; i < 3; i++) {
       const res = await request(app.getHttpServer())
         .post('/graphql')
+        .set('x-forwarded-for', ip)
         .send({ query: '{ pingForUser { statusCode success data } }' })
         .expect(200);
       expect(res.body.errors).toBeUndefined();
@@ -169,9 +175,17 @@ describe('Rate limiting (e2e)', () => {
         data: true,
       });
     }
+
+    const blocked = await request(app.getHttpServer())
+      .post('/graphql')
+      .set('x-forwarded-for', ip)
+      .send({ query: '{ pingForUser { statusCode success data } }' })
+      .expect(429);
+    expect(blocked.body).toMatchObject({ statusCode: 429 });
+    expect(blocked.headers['retry-after']).toBeDefined();
   });
 
-  it('keeps the bucket in process memory — it never writes to Redis', async () => {
+  it('persists rate-limit buckets in Redis', async () => {
     const ip = IP();
     for (let i = 0; i < 3; i++) {
       await request(app.getHttpServer())
@@ -184,8 +198,7 @@ describe('Rate limiting (e2e)', () => {
       .set('x-forwarded-for', ip)
       .expect(429);
 
-    // The configured RedisStore is never passed to the algorithm (createAlgorithm
-    // drops it), so nothing has been persisted in Redis.
-    expect(h.redis.size()).toBe(0);
+    expect(h.redis.size()).toBeGreaterThan(0);
+    expect(await h.redis.exists(`gateway:rl:ip:${ip}`)).toBe(true);
   });
 });

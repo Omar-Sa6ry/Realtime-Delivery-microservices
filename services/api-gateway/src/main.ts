@@ -1,7 +1,9 @@
-﻿import * as http from 'http';
+import * as http from 'http';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { StructuredLogger } from '@delivery-micro/shard';
 import { waitForRedis, waitForService } from './utils/waitService.util';
+import { getAllowedCorsOrigins } from './common/utils/token.util';
+import { getConfiguredSubgraphs } from './common/utils/subgraphs.util';
 
 const LIVENESS_PORT = Number(process.env.PORT_LIVENESS ?? 4099);
 
@@ -49,21 +51,28 @@ export function startLivenessServer(): http.Server {
 export async function waitForDependencies(): Promise<void> {
   await waitForRedis();
 
-  const subgraphs = [
-    'http://payment-srv:4002/payment/graphql',
-    'http://realtime-srv:4006/realtime/graphql',
-    'http://notification-srv:4004/notification/graphql',
-    'http://media-srv:4005/media/graphql',
-    'http://search-srv:4007/search/graphql',
-    'http://user-srv:4001/user/graphql',
-    'http://delivery-srv:4003/delivery/graphql',
-    'http://driver-srv:4008/driver/graphql',
-    'http://analytics-srv:4009/analytics/graphql',
-  ];
+  const subgraphs = getConfiguredSubgraphs();
 
-  logger.log('[startup] Waiting for subgraphs to be available...', 'Startup');
-  await Promise.all(subgraphs.map((url) => waitForService(url)));
-  logger.log('All subgraphs are reachable.', 'Startup');
+  logger.log(
+    `[startup] Waiting for ${subgraphs.length} subgraph(s) (${subgraphs.map((s) => s.name).join(', ')})...`,
+    'Startup',
+  );
+  await Promise.all(subgraphs.map((s) => waitForService(s.url)));
+  logger.log('All configured subgraphs are reachable.', 'Startup');
+}
+
+function handleProxyError(context: string) {
+  return (err: Error, _req: any, res: any): void => {
+    logger.error(`Proxy error (${context}): ${err.message}`, err.stack, context);
+    if (res && typeof res.writeHead === 'function' && !res.headersSent) {
+      res.writeHead(502, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Bad Gateway' }));
+      return;
+    }
+    if (res && typeof res.destroy === 'function' && !res.destroyed) {
+      res.destroy();
+    }
+  };
 }
 
 export async function setupProxies(app: NestExpressApplication): Promise<{
@@ -71,23 +80,48 @@ export async function setupProxies(app: NestExpressApplication): Promise<{
 }> {
   const { createProxyMiddleware } = require('http-proxy-middleware');
 
-  // WebSocket Proxy for Realtime Service
+  const realtimeTarget =
+    process.env.REALTIME_SERVICE_WS_URL ||
+    (process.env.REALTIME_SERVICE_URL
+      ? new URL(process.env.REALTIME_SERVICE_URL).origin
+      : 'http://realtime-srv:4006');
+
+  // Keep ws: false on the Express middleware to avoid http-proxy-middleware v4.2.0
+  // auto-attaching a second unvalidated server 'upgrade' listener; upgrades are
+  // routed explicitly via wsProxy.upgrade() after Origin validation in bootstrap().
   const wsProxy = createProxyMiddleware({
-    target: 'http://realtime-srv:4006',
-    ws: true,
+    target: realtimeTarget,
+    ws: false,
     changeOrigin: true,
-    pathFilter: (pathname: string) =>
-      pathname.startsWith('/realtime') || pathname.startsWith('/ws'),
+    pathFilter: (pathname: string) => {
+      const cleanPath = pathname.split('?')[0];
+      return (
+        cleanPath === '/ws' ||
+        cleanPath.startsWith('/ws/') ||
+        cleanPath === '/realtime'
+      );
+    },
     pathRewrite: { '^/realtime': '/ws' },
+    on: {
+      error: handleProxyError('RealtimeProxy'),
+    },
   });
   app.use(wsProxy);
 
+  const localstackTarget =
+    process.env.LOCALSTACK_URL ||
+    process.env.AWS_ENDPOINT ||
+    'http://localstack-srv:4566';
+
   // HTTP Proxy for Localstack (S3)
   const s3Proxy = createProxyMiddleware({
-    target: 'http://localstack-srv:4566',
+    target: localstackTarget,
     changeOrigin: true,
     pathFilter: '/localstack',
     pathRewrite: { '^/localstack': '' },
+    on: {
+      error: handleProxyError('S3Proxy'),
+    },
   });
   app.use(s3Proxy);
 
@@ -119,20 +153,48 @@ export async function bootstrap(): Promise<void> {
     }),
   );
 
-  app.enableCors({ origin: '*', credentials: true });
+  app.enableCors({
+    origin: getAllowedCorsOrigins(),
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-CSRF-Token',
+      'X-Correlation-Id',
+      'X-Lang',
+      'Accept-Language',
+    ],
+    exposedHeaders: [
+      'Retry-After',
+      'X-RateLimit-Limit',
+      'X-RateLimit-Remaining',
+      'X-RateLimit-Reset',
+      'X-Correlation-Id',
+    ],
+  });
 
   const { wsProxy } = await setupProxies(app);
 
   const port = process.env.PORT_GATEWAY ?? 4000;
   await app.listen(port, '0.0.0.0');
 
-  // Attach proxy upgrade handler
+  // Attach proxy upgrade handler with CSWSH Origin validation
+  const allowedOrigins = new Set(getAllowedCorsOrigins());
   const httpServer = app.getHttpServer();
   httpServer.on('upgrade', (req: any, socket: any, head: any) => {
+    const cleanUrl = (req.url ?? '').split('?')[0];
     if (
-      req.url &&
-      (req.url.startsWith('/realtime') || req.url.startsWith('/ws'))
+      cleanUrl === '/ws' ||
+      cleanUrl.startsWith('/ws/') ||
+      cleanUrl === '/realtime'
     ) {
+      const origin = req.headers?.origin;
+      if (origin && !allowedOrigins.has(origin)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       wsProxy.upgrade(req, socket, head);
     }
   });

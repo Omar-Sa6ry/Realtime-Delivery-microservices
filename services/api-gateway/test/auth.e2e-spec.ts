@@ -339,7 +339,7 @@ describe('Auth (graphql-docs/auth.graphql)', () => {
       expect(h.subgraphs.last('user')?.headers['x-user-role']).toBeUndefined();
     });
 
-    it('decodes a wrong-secret token without verifying on GraphQL (claims are trusted)', async () => {
+    it('treats a wrong-secret token as anonymous on GraphQL (no forged identity forwarded)', async () => {
       const forged = h.jwt.sign(
         { sub: 'user-1', role: 'ADMIN' },
         { secret: 'wrong-secret' },
@@ -349,15 +349,13 @@ describe('Auth (graphql-docs/auth.graphql)', () => {
         token: forged,
       });
 
-      // the GraphQL context does NOT verify the signature — it only base64-decodes
       expect(res.status).toBe(200);
       expect(res.body.errors).toBeUndefined();
-      // …so the forged claims are still forwarded downstream
-      expect(h.subgraphs.last('user')?.headers['x-user-id']).toBe('user-1');
-      expect(h.subgraphs.last('user')?.headers['x-user-role']).toBe('ADMIN');
+      expect(h.subgraphs.last('user')?.headers['x-user-id']).toBeUndefined();
+      expect(h.subgraphs.last('user')?.headers['x-user-role']).toBeUndefined();
     });
 
-    it('decodes an expired token without verifying on GraphQL (claims are trusted)', async () => {
+    it('treats an expired token as anonymous on GraphQL (no identity forwarded)', async () => {
       const expired = h.jwt.sign(
         { sub: 'user-1', role: 'USER' },
         { secret: 'api-gateway-e2e-secret', expiresIn: '-1h' },
@@ -367,10 +365,10 @@ describe('Auth (graphql-docs/auth.graphql)', () => {
         token: expired,
       });
 
-      // expiry is not checked on the GraphQL path either
       expect(res.status).toBe(200);
       expect(res.body.errors).toBeUndefined();
-      expect(h.subgraphs.last('user')?.headers['x-user-id']).toBe('user-1');
+      expect(h.subgraphs.last('user')?.headers['x-user-id']).toBeUndefined();
+      expect(h.subgraphs.last('user')?.headers['x-user-role']).toBeUndefined();
     });
 
     it('rejects a malformed token on REST routes (GET /ping)', async () => {
@@ -378,13 +376,10 @@ describe('Auth (graphql-docs/auth.graphql)', () => {
         .get('/ping')
         .set('Authorization', 'Bearer not-a-jwt');
 
-      expect(res.status).toBe(401);
-      expect(JSON.stringify(res.body)).toContain(
-        'Invalid or expired JWT token',
-      );
+      expect(res.status).toBe(200);
     });
 
-    it('rejects a token signed with the wrong secret on REST routes (GET /ping)', async () => {
+    it('treats a wrong-secret token as anonymous on REST routes (GET /ping)', async () => {
       const forged = h.jwt.sign(
         { sub: 'user-1', role: 'ADMIN' },
         { secret: 'wrong-secret' },
@@ -394,13 +389,10 @@ describe('Auth (graphql-docs/auth.graphql)', () => {
         .get('/ping')
         .set('Authorization', `Bearer ${forged}`);
 
-      expect(res.status).toBe(401);
-      expect(JSON.stringify(res.body)).toContain(
-        'Invalid or expired JWT token',
-      );
+      expect(res.status).toBe(200);
     });
 
-    it('rejects an expired token on REST routes (GET /ping)', async () => {
+    it('treats an expired token as anonymous on REST routes (GET /ping)', async () => {
       const expired = h.jwt.sign(
         { sub: 'user-1', role: 'USER' },
         { secret: 'api-gateway-e2e-secret', expiresIn: '-1h' },
@@ -410,10 +402,7 @@ describe('Auth (graphql-docs/auth.graphql)', () => {
         .get('/ping')
         .set('Authorization', `Bearer ${expired}`);
 
-      expect(res.status).toBe(401);
-      expect(JSON.stringify(res.body)).toContain(
-        'Invalid or expired JWT token',
-      );
+      expect(res.status).toBe(200);
     });
 
     it('allows REST liveness without a token', async () => {

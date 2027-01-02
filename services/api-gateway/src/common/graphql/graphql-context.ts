@@ -1,38 +1,27 @@
 /**
- * Decodes (WITHOUT verifying) a base64 JWT payload and attaches it to `req.user`.
- *
- * NOTE: this mirrors the historical gateway behaviour — the GraphQL context
- * only *decodes* the token so subgraphs receive identity headers; signature /
- * expiry verification is delegated to the subgraphs. It intentionally does NOT
- * throw on a malformed token (it just leaves the request anonymous).
+ * Strips any client-supplied identity headers at the gateway edge so only
+ * verified `req.user` values populated by `JwtAuthGuard` are forwarded downstream.
  */
-export function applyUserFromToken(req: any): void {
-  if (!req || req.user) return;
-  if (!req.headers?.authorization?.startsWith('Bearer ')) return;
-
-  try {
-    const token = req.headers.authorization.split(' ')[1];
-    const parts = token.split('.');
-    if (parts.length !== 3) return;
-
-    const payload = JSON.parse(
-      Buffer.from(parts[1], 'base64').toString('utf-8'),
-    );
-    req.user = {
-      userId: payload.sub || payload.userId || payload.id,
-      role: payload.role || 'USER',
-      sessionId: payload.sessionId,
-    };
-  } catch {
-    // ignore invalid format
-  }
+export function stripUntrustedIdentityHeaders(req: any): void {
+  if (!req?.headers) return;
+  delete req.headers['x-user-id'];
+  delete req.headers['x-user-role'];
+  delete req.headers['x-user-session'];
+  delete req.headers['x-session-id'];
 }
 
 /**
- * The Apollo Gateway `context` factory: ensures `req.user` is populated from a
- * decoded (unverified) Bearer token and returns `{ req }`.
+ * The Apollo Gateway `context` factory: strips untrusted client `x-user-*`
+ * headers and returns `{ req, res }`. Identity is populated exclusively by
+ * `JwtAuthGuard` after signature verification.
  */
-export function buildGraphQLContext({ req }: { req?: any }): { req?: any } {
-  applyUserFromToken(req);
-  return { req };
+export function buildGraphQLContext({
+  req,
+  res,
+}: {
+  req?: any;
+  res?: any;
+}): { req?: any; res?: any } {
+  stripUntrustedIdentityHeaders(req);
+  return { req, res };
 }

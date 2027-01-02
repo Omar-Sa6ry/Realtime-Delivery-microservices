@@ -49,6 +49,14 @@ describe('Gateway error formatting (formatError)', () => {
         message: 'Delivery not found',
         timeStamp: '2026-01-01T00:00:00.000Z',
         error: 'Not Found',
+        extensions: {
+          code: 'NOT_FOUND',
+          error: 'Not Found',
+          serviceName: 'delivery',
+          statusCode: 404,
+          success: false,
+          timeStamp: '2026-01-01T00:00:00.000Z',
+        },
       });
     });
 
@@ -118,6 +126,10 @@ describe('Gateway error formatting (formatError)', () => {
         statusCode: 502,
         message: 'User service is down',
         timeStamp: '2026-02-02T02:02:02.000Z',
+        extensions: {
+          code: 'INTERNAL_SERVER_ERROR',
+          statusCode: 502,
+        },
       });
     });
 

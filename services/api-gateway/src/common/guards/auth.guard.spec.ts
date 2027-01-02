@@ -1,4 +1,4 @@
-import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { ExecutionContext } from '@nestjs/common';
 import { GqlExecutionContext } from '@nestjs/graphql';
 import { JwtAuthGuard } from './auth.guard';
 
@@ -79,16 +79,13 @@ describe('JwtAuthGuard', () => {
       });
     });
 
-    it('falls back to the default secret when JWT_SECRET is unset', async () => {
+    it('treats tokens as anonymous when JWT_SECRET is unset (no hardcoded fallback)', async () => {
       delete process.env.JWT_SECRET;
       const req: any = { headers: { authorization: 'Bearer tok' } };
-      jwtService.verifyAsync.mockResolvedValue({ sub: 'u1' });
 
-      await guard.canActivate(httpContext(req));
-
-      expect(jwtService.verifyAsync).toHaveBeenCalledWith('tok', {
-        secret: 'super-secret-jwt-key',
-      });
+      await expect(guard.canActivate(httpContext(req))).resolves.toBe(true);
+      expect(jwtService.verifyAsync).not.toHaveBeenCalled();
+      expect(req.user).toBeUndefined();
     });
 
     it('maps userId from payload.userId fallback', async () => {
@@ -109,13 +106,13 @@ describe('JwtAuthGuard', () => {
       expect(req.user.userId).toBe('byId');
     });
 
-    it('defaults role to USER', async () => {
+    it('defaults role to user', async () => {
       const req: any = { headers: { authorization: 'Bearer tok' } };
       jwtService.verifyAsync.mockResolvedValue({ sub: 'u1' });
 
       await guard.canActivate(httpContext(req));
 
-      expect(req.user.role).toBe('USER');
+      expect(req.user.role).toBe('user');
     });
   });
 
@@ -144,25 +141,20 @@ describe('JwtAuthGuard', () => {
   });
 
   describe('invalid token', () => {
-    it('throws UnauthorizedException for an HTTP request', async () => {
+    it('treats an invalid token as anonymous for an HTTP request', async () => {
       const req: any = { headers: { authorization: 'Bearer bad' } };
       jwtService.verifyAsync.mockRejectedValue(new Error('expired'));
 
-      await expect(guard.canActivate(httpContext(req))).rejects.toThrow(
-        UnauthorizedException,
-      );
-      await expect(guard.canActivate(httpContext(req))).rejects.toThrow(
-        'Invalid or expired JWT token',
-      );
+      await expect(guard.canActivate(httpContext(req))).resolves.toBe(true);
+      expect(req.user).toBeUndefined();
     });
 
-    it('throws UnauthorizedException for a GraphQL request', async () => {
+    it('treats an invalid token as anonymous for a GraphQL request', async () => {
       const req: any = { headers: { authorization: 'Bearer bad' } };
       jwtService.verifyAsync.mockRejectedValue(new Error('bad'));
 
-      await expect(guard.canActivate(gqlContext(req))).rejects.toThrow(
-        UnauthorizedException,
-      );
+      await expect(guard.canActivate(gqlContext(req))).resolves.toBe(true);
+      expect(req.user).toBeUndefined();
     });
   });
 

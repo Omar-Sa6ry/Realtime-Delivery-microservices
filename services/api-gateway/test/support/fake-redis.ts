@@ -54,10 +54,35 @@ export class FakeRedisService {
   }
 
   async incr(key: string): Promise<number> {
-    const current = (await this.get(key)) ?? 0;
+    const existing = this.store.get(key);
+    const isExpired = existing?.expiresAt && Date.now() > existing.expiresAt;
+    if (isExpired) {
+      this.store.delete(key);
+    }
+    const current = isExpired ? 0 : ((await this.get(key)) ?? 0);
     const next = Number(current) + 1;
-    await this.set(key, next);
+    const expiresAt = isExpired ? undefined : existing?.expiresAt;
+    this.store.set(key, { value: JSON.stringify(next), expiresAt });
     return next;
+  }
+
+  async pexpire(key: string, ms: number): Promise<number> {
+    const entry = this.store.get(key);
+    if (!entry) return 0;
+    entry.expiresAt = Date.now() + ms;
+    return 1;
+  }
+
+  async pttl(key: string): Promise<number> {
+    const entry = this.store.get(key);
+    if (!entry) return -2;
+    if (!entry.expiresAt) return -1;
+    const remaining = entry.expiresAt - Date.now();
+    if (remaining <= 0) {
+      this.store.delete(key);
+      return -2;
+    }
+    return remaining;
   }
 
   async ping(): Promise<string> {

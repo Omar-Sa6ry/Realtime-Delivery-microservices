@@ -1,23 +1,34 @@
-import { Injectable, NestMiddleware } from '@nestjs/common';
+import { Injectable, NestMiddleware, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Request, Response, NextFunction } from 'express';
+import { extractAccessToken } from '../utils/token.util';
 
 @Injectable()
 export class JwtAuthMiddleware implements NestMiddleware {
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    @Optional() private readonly configService?: ConfigService,
+  ) {}
 
   async use(req: Request, _res: Response, next: NextFunction): Promise<void> {
-    const authHeader = req.headers.authorization;
+    const token = extractAccessToken(req);
 
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split(' ')[1];
+    if (token) {
+      const secret =
+        this.configService?.get<string>('JWT_SECRET') ?? process.env.JWT_SECRET;
+      if (!secret) {
+        (req as Request & { user?: any }).user = undefined;
+        next();
+        return;
+      }
+
       try {
-        const secret = process.env.JWT_SECRET || 'super-secret-jwt-key';
         const payload = await this.jwtService.verifyAsync(token, { secret });
 
         (req as Request & { user?: any }).user = {
           userId: payload.sub || payload.userId || payload.id,
-          role: payload.role || 'USER',
+          role: payload.role || 'user',
           sessionId: payload.sessionId,
         };
       } catch {

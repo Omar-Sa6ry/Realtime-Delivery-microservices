@@ -130,17 +130,18 @@ export class NotificationResolver {
 
   @Mutation(() => BooleanResponse)
   @RedisRateLimit({ ...FIXED_WINDOW_RATE_LIMIT, limit: 50, windowMs: 60000 })
+  // Keep UPDATE_NOTIFICATION until @delivery-micro/shard grants DELETE_NOTIFICATION to USER/DRIVER roles
   @Auth([Permission.UPDATE_NOTIFICATION])
   async deleteNotification(
     @CurrentUser() user: IUser,
     @Args('id', { type: () => ID }) id: string,
   ): Promise<BooleanResponse> {
-    await this.notificationService.delete(id, user.id);
+    const deleted = await this.notificationService.delete(id, user.id);
     return {
       success: true,
       statusCode: 200,
       message: await this.i18n.t('notification.DELETED'),
-      data: true,
+      data: deleted,
     };
   }
 
@@ -149,12 +150,10 @@ export class NotificationResolver {
   @Auth([Permission.READ_NOTIFICATION])
   async myNotificationPreferences(
     @CurrentUser() user: IUser,
-    @Args('type', { type: () => String, nullable: true }) type?: string,
+    @Args('type', { type: () => NotificationType, nullable: true })
+    type?: NotificationType,
   ): Promise<NotificationPreferenceResponse> {
-    const items = await this.preferenceService.findForUser(
-      user.id,
-      type as NotificationType,
-    );
+    const items = await this.preferenceService.findForUser(user.id, type);
     return {
       success: true,
       statusCode: 200,
@@ -165,7 +164,7 @@ export class NotificationResolver {
 
   @Mutation(() => NotificationPreferenceResponse)
   @RedisRateLimit({ ...FIXED_WINDOW_RATE_LIMIT, limit: 60, windowMs: 60000 })
-  @Auth([Permission.UPDATE_NOTIFICATION])
+  @Auth([Permission.MANAGE_NOTIFICATION_PREFERENCES])
   async updateNotificationPreferences(
     @CurrentUser() user: IUser,
     @Args('preferences', { type: () => [NotificationPreferenceInput] })

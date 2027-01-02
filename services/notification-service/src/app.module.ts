@@ -49,12 +49,18 @@ import {
     JwtModule.registerAsync({
       global: true,
       imports: [ConfigModule],
-      useFactory: (config: ConfigService) => ({
-        secret: config.get<string>('JWT_SECRET') || 'default_secret',
-        signOptions: {
-          expiresIn: config.get<string>('JWT_EXPIRE', '1d') as StringValue,
-        },
-      }),
+      useFactory: (config: ConfigService) => {
+        const secret = config.get<string>('JWT_SECRET');
+        if (!secret) {
+          throw new Error('JWT_SECRET environment variable must be configured');
+        }
+        return {
+          secret,
+          signOptions: {
+            expiresIn: config.get<string>('JWT_EXPIRE', '1d') as StringValue,
+          },
+        };
+      },
       inject: [ConfigService],
     }),
 
@@ -64,11 +70,17 @@ import {
         type: 'postgres',
         host: config.get<string>('DB_HOST', 'localhost'),
         port: config.get<number>('DB_PORT', 5432),
-        username: config.get<string>('DB_USERNAME', 'postgres'),
+        username:
+          config.get<string>('DB_USERNAME') ||
+          config.get<string>('POSTGRES_USER') ||
+          'postgres',
         password: config.get<string>('POSTGRES_PASSWORD'),
-        database: config.get<string>('DB_NAME', 'delivery_notification_db'),
+        database:
+          config.get<string>('NOTIFICATION_DB_NAME') ||
+          config.get<string>('DB_NAME') ||
+          'delivery_notification_db',
         entities: [__dirname + '/**/*.entity{.ts,.js}'],
-        synchronize: true, // Auto-create tables (use migrations in prod)
+        synchronize: config.get<string>('NODE_ENV') !== 'production',
         retryAttempts: 60,
         retryDelay: 3000,
       }),
@@ -89,19 +101,27 @@ import {
 
     BtsNotificationModule,
 
-    GraphQLModule.forRoot<ApolloFederationDriverConfig>({
+    GraphQLModule.forRootAsync<ApolloFederationDriverConfig>({
       driver: ApolloFederationDriver,
-      path: '/notification/graphql',
-      autoSchemaFile: {
-        federation: 2,
+      imports: [ConfigModule],
+      useFactory: (config: ConfigService) => {
+        const isProd = config.get<string>('NODE_ENV') === 'production';
+        return {
+          path: '/notification/graphql',
+          autoSchemaFile: {
+            federation: 2,
+          },
+          context: ({ req }) => ({
+            req,
+            user: req.user,
+            language: req.headers['accept-language'] || 'en',
+          }),
+          playground: !isProd,
+          introspection: !isProd,
+          debug: false,
+        };
       },
-      context: ({ req }) => ({
-        req,
-        user: req.user,
-        language: req.headers['accept-language'] || 'en',
-      }),
-      playground: true,
-      debug: false,
+      inject: [ConfigService],
     }),
 
     LoggingModule,

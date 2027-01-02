@@ -56,7 +56,7 @@ describe('TemplateService', () => {
     });
 
     it('skips creating templates that already exist', async () => {
-      repository.findOne.mockResolvedValue({ id: 'existing' });
+      repository.findOne.mockResolvedValue({ id: 'existing' } as any);
       repository.find.mockResolvedValue([]);
 
       await service.onModuleInit();

@@ -1,13 +1,15 @@
 import { DataSource, QueryRunner } from 'typeorm';
 
-export interface MockQueryRunner extends jest.Mocked<QueryRunner> {
+export interface MockQueryRunner
+  extends Omit<jest.Mocked<QueryRunner>, 'manager'> {
   manager: {
     create: jest.Mock;
     save: jest.Mock;
   };
 }
 
-export interface MockDataSource extends jest.Mocked<DataSource> {
+export interface MockDataSource
+  extends Omit<jest.Mocked<DataSource>, 'createQueryRunner'> {
   createQueryRunner: jest.Mock<() => MockQueryRunner>;
 }
 

@@ -44,7 +44,7 @@ describe('PreferenceService', () => {
           channel: NotificationChannel.PUSH,
           enabled: true,
         },
-      ]);
+      ] as any);
 
       const channels = await service.getEnabledChannels(
         'user-1',
@@ -61,7 +61,7 @@ describe('PreferenceService', () => {
       repository.find.mockResolvedValue([
         { channel: NotificationChannel.EMAIL, enabled: false },
         { channel: NotificationChannel.PUSH, enabled: false },
-      ]);
+      ] as any);
 
       const channels = await service.getEnabledChannels(
         'user-1',
@@ -105,7 +105,7 @@ describe('PreferenceService', () => {
         channel: NotificationChannel.EMAIL,
         enabled: true,
       };
-      repository.findOne.mockResolvedValue(existing);
+      repository.findOne.mockResolvedValue(existing as any);
       repository.save.mockImplementation(async (p: any) => p);
 
       const results = await service.upsertPreferences(

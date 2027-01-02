@@ -47,14 +47,14 @@ describe('KafkaConsumer', () => {
   });
 
   it('ignores messages with a null value', async () => {
-    await consumer.handleMessage(messagePayload(null));
+    await (consumer as any).handleMessage(messagePayload(null));
 
     expect(inboxRepository.findOne).not.toHaveBeenCalled();
     expect(inboxRepository.save).not.toHaveBeenCalled();
   });
 
   it('ignores messages without an eventId', async () => {
-    await consumer.handleMessage(
+    await (consumer as any).handleMessage(
       messagePayload({ eventType: 'delivery.created', userId: 'u-1' }),
     );
 
@@ -63,9 +63,9 @@ describe('KafkaConsumer', () => {
   });
 
   it('skips events that were already processed (inbox idempotency)', async () => {
-    inboxRepository.findOne.mockResolvedValue({ id: 'inbox-1' });
+    inboxRepository.findOne.mockResolvedValue({ id: 'inbox-1' } as any);
 
-    await consumer.handleMessage(
+    await (consumer as any).handleMessage(
       messagePayload({
         eventId: 'e-1',
         eventType: 'delivery.created',
@@ -85,7 +85,7 @@ describe('KafkaConsumer', () => {
     inboxRepository.findOne.mockResolvedValue(null);
     inboxRepository.save.mockImplementation(async (r: any) => r);
 
-    await consumer.handleMessage(
+    await (consumer as any).handleMessage(
       messagePayload({
         id: 'legacy-1',
         eventType: 'delivery.created',
@@ -99,14 +99,23 @@ describe('KafkaConsumer', () => {
     );
   });
 
-  it('falls back to the topic name when eventType is missing', async () => {
+  it('falls back to the topic name when eventType is missing and propagates it to handler', async () => {
+    const handler = { handle: jest.fn().mockResolvedValue(undefined) };
+    factory.registerHandler('payment.completed', handler);
     inboxRepository.findOne.mockResolvedValue(null);
     inboxRepository.save.mockImplementation(async (r: any) => r);
 
-    await consumer.handleMessage(
+    await (consumer as any).handleMessage(
       messagePayload({ eventId: 'e-1', userId: 'u-1' }, 'payment.completed'),
     );
 
+    expect(handler.handle).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: 'e-1',
+        userId: 'u-1',
+        eventType: 'payment.completed',
+      }),
+    );
     expect(inboxRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'payment.completed' }),
     );
@@ -123,7 +132,7 @@ describe('KafkaConsumer', () => {
       eventType: 'delivery.created',
       userId: 'u-1',
     };
-    await consumer.handleMessage(messagePayload(payload));
+    await (consumer as any).handleMessage(messagePayload(payload));
 
     expect(handler.handle).toHaveBeenCalledWith(payload);
     expect(inboxRepository.create).toHaveBeenCalledWith(
@@ -141,7 +150,7 @@ describe('KafkaConsumer', () => {
     inboxRepository.findOne.mockResolvedValue(null);
     inboxRepository.save.mockImplementation(async (r: any) => r);
 
-    await consumer.handleMessage(
+    await (consumer as any).handleMessage(
       messagePayload({
         eventId: 'e-2',
         eventType: 'unknown.event',
@@ -160,7 +169,7 @@ describe('KafkaConsumer', () => {
     inboxRepository.findOne.mockResolvedValue(null);
 
     await expect(
-      consumer.handleMessage(
+      (consumer as any).handleMessage(
         messagePayload({
           eventId: 'e-3',
           eventType: 'delivery.created',

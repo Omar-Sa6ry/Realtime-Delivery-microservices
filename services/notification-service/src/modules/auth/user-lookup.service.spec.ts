@@ -26,7 +26,7 @@ describe('UserLookupService', () => {
       email: 'a@b.com',
       role: 'driver',
       first_name: 'Ali',
-      last_name: 'Hassan',
+      last_name: 'sabry',
       is_active: false,
     });
 
@@ -37,7 +37,7 @@ describe('UserLookupService', () => {
       email: 'a@b.com',
       role: Role.DRIVER,
       firstName: 'Ali',
-      lastName: 'Hassan',
+      lastName: 'sabry',
       isActive: false,
       isVerified: true,
     });

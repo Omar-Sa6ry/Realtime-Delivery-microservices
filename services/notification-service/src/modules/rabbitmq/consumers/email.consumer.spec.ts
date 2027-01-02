@@ -44,7 +44,7 @@ describe('EmailRabbitMQConsumer', () => {
   });
 
   it('detects duplicates through the inbox', async () => {
-    inboxRepository.findOne.mockResolvedValue({ id: 'inbox-1' });
+    inboxRepository.findOne.mockResolvedValue({ id: 'inbox-1' } as any);
 
     await expect((consumer as any).isDuplicate('e-1')).resolves.toBe(true);
     expect(inboxRepository.findOne).toHaveBeenCalledWith({

@@ -40,7 +40,7 @@ describe('SmsRabbitMQConsumer', () => {
   });
 
   it('detects duplicates via the shared inbox consumer name', async () => {
-    inboxRepository.findOne.mockResolvedValue({ id: 'x' });
+    inboxRepository.findOne.mockResolvedValue({ id: 'x' } as any);
     await expect((consumer as any).isDuplicate('e-s-1')).resolves.toBe(true);
   });
 

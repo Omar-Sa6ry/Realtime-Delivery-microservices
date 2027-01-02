@@ -123,7 +123,7 @@ export class NotificationService {
         `Error creating notification: ${(error as Error).message}`,
         (error as Error).stack,
       );
-      return null;
+      throw error;
     } finally {
       await queryRunner.release();
     }
@@ -167,6 +167,7 @@ export class NotificationService {
   async markAsRead(id: string, userId: string): Promise<Notification> {
     const notification = await this.notificationRepository.findOne({
       where: { id, userId },
+      relations: { deliveries: true },
     });
     if (!notification) {
       throw new NotFoundException(await this.i18n.t('notification.NOT_FOUND'));

@@ -197,8 +197,8 @@ describe('NotificationDispatcherService', () => {
         { notificationId: 'n-1' },
         expect.objectContaining({ jobId: 'scheduled-n-1' }),
       );
-      expect(opts.delay).toBeGreaterThan(50_000);
-      expect(opts.delay).toBeLessThanOrEqual(60_000);
+      expect(opts?.delay).toBeGreaterThan(50_000);
+      expect(opts?.delay).toBeLessThanOrEqual(60_000);
     });
 
     it('clamps negative delays to zero for past dates', async () => {

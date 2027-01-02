@@ -138,6 +138,14 @@ describe('NotificationResolver', () => {
       expect(result.data).toBe(true);
       expect(i18n.t).toHaveBeenCalledWith('notification.DELETED');
     });
+
+    it('returns false when notification was not found to delete', async () => {
+      notificationService.delete.mockResolvedValue(false);
+
+      const result = await resolver.deleteNotification(user, 'missing');
+
+      expect(result.data).toBe(false);
+    });
   });
 
   describe('myNotificationPreferences', () => {

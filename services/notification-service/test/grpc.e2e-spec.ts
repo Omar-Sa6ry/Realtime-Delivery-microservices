@@ -100,7 +100,7 @@ describe('Notification gRPC (e2e)', () => {
   });
 
   afterAll(async () => {
-    client?.close?.();
+    (client as any)?.close?.();
     await app.close();
   });
 

@@ -184,15 +184,16 @@ describe('NotificationService', () => {
       expect(dispatcherService.schedule).not.toHaveBeenCalled();
     });
 
-    it('rolls back and returns null on persistence errors', async () => {
+    it('rolls back and rethrows on persistence errors', async () => {
       queryRunner.manager.save.mockRejectedValue(new Error('db failure'));
 
-      const result = await service.createAndDispatch({
-        userId: 'user-1',
-        type: NotificationType.DELIVERY_CREATED,
-      });
+      await expect(
+        service.createAndDispatch({
+          userId: 'user-1',
+          type: NotificationType.DELIVERY_CREATED,
+        }),
+      ).rejects.toThrow('db failure');
 
-      expect(result).toBeNull();
       expect(queryRunner.rollbackTransaction).toHaveBeenCalled();
       expect(queryRunner.commitTransaction).not.toHaveBeenCalled();
       expect(queryRunner.release).toHaveBeenCalled();
@@ -203,7 +204,7 @@ describe('NotificationService', () => {
   describe('findAllForUser', () => {
     it('paginates with clamped page/limit and relations', async () => {
       notificationRepository.findAndCount.mockResolvedValue([
-        [{ id: 'n-1' }],
+        [{ id: 'n-1' } as any],
         1,
       ]);
 
@@ -230,7 +231,7 @@ describe('NotificationService', () => {
 
   describe('findByIdForUser', () => {
     it('finds by id and userId with deliveries relation', async () => {
-      notificationRepository.findOne.mockResolvedValue({ id: 'n-1' });
+      notificationRepository.findOne.mockResolvedValue({ id: 'n-1' } as any);
 
       const result = await service.findByIdForUser('n-1', 'user-1');
 
@@ -257,9 +258,9 @@ describe('NotificationService', () => {
       const count = await service.unreadCountForUser('user-1');
 
       expect(count).toBe(5);
-      const where = notificationRepository.count.mock.calls[0][0].where;
-      expect(where.userId).toBe('user-1');
-      expect(where.readAt).toBeDefined();
+      const where = notificationRepository.count.mock.calls[0][0]?.where as any;
+      expect(where?.userId).toBe('user-1');
+      expect(where?.readAt).toBeDefined();
     });
   });
 
@@ -280,11 +281,15 @@ describe('NotificationService', () => {
         status: NotificationStatus.CREATED,
         readAt: null,
       };
-      notificationRepository.findOne.mockResolvedValue(existing);
+      notificationRepository.findOne.mockResolvedValue(existing as any);
       notificationRepository.save.mockImplementation(async (n: any) => n);
 
       const result = await service.markAsRead('n-1', 'user-1');
 
+      expect(notificationRepository.findOne).toHaveBeenCalledWith({
+        where: { id: 'n-1', userId: 'user-1' },
+        relations: { deliveries: true },
+      });
       expect(existing.readAt).toBeInstanceOf(Date);
       expect(notificationRepository.save).toHaveBeenCalledWith(existing);
       expect(result).toBe(existing);
@@ -293,18 +298,18 @@ describe('NotificationService', () => {
 
   describe('markAllAsRead', () => {
     it('updates all unread rows and returns the affected count', async () => {
-      notificationRepository.update.mockResolvedValue({ affected: 3 });
+      notificationRepository.update.mockResolvedValue({ affected: 3 } as any);
 
       const affected = await service.markAllAsRead('user-1');
 
       expect(affected).toBe(3);
       expect(notificationRepository.update).toHaveBeenCalledTimes(1);
-      const [filter] = notificationRepository.update.mock.calls[0];
+      const [filter] = notificationRepository.update.mock.calls[0] as any[];
       expect(filter.userId).toBe('user-1');
     });
 
     it('returns 0 when affected is undefined', async () => {
-      notificationRepository.update.mockResolvedValue({});
+      notificationRepository.update.mockResolvedValue({} as any);
 
       await expect(service.markAllAsRead('user-1')).resolves.toBe(0);
     });
@@ -312,19 +317,19 @@ describe('NotificationService', () => {
 
   describe('delete', () => {
     it('returns true when a row was deleted', async () => {
-      notificationRepository.delete.mockResolvedValue({ affected: 1 });
+      notificationRepository.delete.mockResolvedValue({ affected: 1 } as any);
 
       await expect(service.delete('n-1', 'user-1')).resolves.toBe(true);
     });
 
     it('returns false when nothing was deleted', async () => {
-      notificationRepository.delete.mockResolvedValue({ affected: 0 });
+      notificationRepository.delete.mockResolvedValue({ affected: 0 } as any);
 
       await expect(service.delete('missing', 'user-1')).resolves.toBe(false);
     });
 
     it('returns false when affected is undefined', async () => {
-      notificationRepository.delete.mockResolvedValue({});
+      notificationRepository.delete.mockResolvedValue({} as any);
 
       await expect(service.delete('n-1', 'user-1')).resolves.toBe(false);
     });

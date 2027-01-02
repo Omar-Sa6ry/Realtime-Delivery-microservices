@@ -68,7 +68,7 @@ export class KafkaConsumer extends BaseKafkaConsumer {
 
       const handler = this.eventHandlerFactory.getHandler(eventType);
       if (handler) {
-        await handler.handle(payload);
+        await handler.handle({ ...payload, eventType });
       } else {
         this.logger.debug(`No handler for event type: ${eventType}`);
       }

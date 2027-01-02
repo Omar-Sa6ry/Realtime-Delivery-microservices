@@ -28,7 +28,7 @@ describe('EmailWorker', () => {
     body: 'Body',
     data: { a: 1 },
     priority: NotificationPriority.HIGH,
-  } as Notification;
+  } as unknown as Notification;
 
   const delivery = { id: 'd-1', notificationId: 'n-1' } as NotificationDelivery;
 
